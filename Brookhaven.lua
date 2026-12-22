@@ -1,4 +1,3 @@
--- APEX BROOKHAVEN v8.0 - Velvet UI
 if _G.ApexBH_Cleanup then pcall(_G.ApexBH_Cleanup) end
 
 local Velvet = loadstring(game:HttpGet("https://raw.githubusercontent.com/DexCodeSX/Velvet/main/Library.lua"))()
@@ -28,12 +27,18 @@ local S = {
     fly = false, flySpd = 80,
     carFly = false, carSpd = 80, carRoot = nil,
     target = nil,
+    view = false, glue = false, headsit = false,
     esp = false, espCol = Color3.fromRGB(255, 80, 80),
     rainbow = false, rainT = 0,
+    fullbright = false, shaders = false, fpsBoost = false, inv = false,
+    fpsDisabled = {},
     antiVoid = false, antiFling = false, antiSit = false, antiTP = false,
     antiRagdoll = false, antiFreeze = false, antiInvis = false, antiBring = false,
     antiCar = false, antiBug = false, antiKick = false, antiJump = false,
     antiKickHooked = false,
+    spam = false, spamTxt = "", spamD = 3,
+    shiftlock = false, antiAfk = false,
+    autoUnban = false, unbanConn = nil, lastUnbanTry = 0,
     origGravity = workspace.Gravity,
     origAmbient = Light.Ambient,
     origOutdoor = Light.OutdoorAmbient,
@@ -44,6 +49,7 @@ local S = {
     zeroPos = CFrame.new(0, 0, 0),
     voidPos = CFrame.new(505, -75, 143),
     selectedHouse = "1",
+    couchOffset = -3.5,
 }
 
 local conns, loops = {}, {}
@@ -301,6 +307,7 @@ local function killSelfCouchVoid(target, interval)
     local lHRP = lc and lc:FindFirstChild("HumanoidRootPart")
     local lHum = lc and lc:FindFirstChildOfClass("Humanoid")
     if not lHRP or not lHum then logKill("M2: local parts missing") return false end
+
     local ok, err = giveSelfTool("Couch")
     if not ok then logKill("M2: PickingTools failed - " .. tostring(err)) return false end
     local couch = waitForTool("Couch", 1.0)
@@ -310,23 +317,43 @@ local function killSelfCouchVoid(target, interval)
         logKill("M2: Couch not found after spawn") return false
     end
     task.wait(0.25)
+
     local startHP = tHum.Health
     local endTime = tick() + 8
     local sitDetected = false
+    local reequipCD = 0
+    local offCF = CFrame.new(0, S.couchOffset, 0)
+
     while tick() < endTime do
         if not tHRP.Parent or tHum.Health <= 0 then
             logKill(string.format("M2 %s: %.0f->%.0f (died during TP)", target.Name, startHP, tHum.Health))
             return true
         end
-        pcall(function() lHRP.CFrame = tHRP.CFrame end)
+
+        if lHum.Sit then pcall(function() lHum.Sit = false end) end
+
+        if tick() - reequipCD > 0.5 then
+            local cur = getChar()
+            if cur and not cur:FindFirstChild("Couch") then
+                local bp = LP:FindFirstChild("Backpack")
+                local bpc = bp and bp:FindFirstChild("Couch")
+                if bpc then pcall(function() lHum:EquipTool(bpc) end) end
+            end
+            reequipCD = tick()
+        end
+
+        pcall(function() lHRP.CFrame = tHRP.CFrame * offCF end)
         task.wait(interval or 0.03)
+
         if tHum.SeatPart then
             sitDetected = true
             break
         end
     end
+
     if not sitDetected then logKill("M2: target never sat (timeout)") return false end
-    task.wait(0.05)
+
+    task.wait(0.1)
     pcall(function() tHRP.CFrame = S.zeroPos end)
     task.wait(0.08)
     pcall(function() tHRP.CFrame = S.voidPos end)
@@ -492,7 +519,7 @@ end
 
 local Window = Velvet:CreateWindow({
     Title = "APEX HUB",
-    SubTitle = "v8.0 - " .. LP.Name,
+    SubTitle = "v8.1 - " .. LP.Name,
     ToggleKey = Enum.KeyCode.RightShift,
     ToggleIcon = "crown",
     Width = 560,
@@ -933,6 +960,15 @@ KillSection:AddDropdown("killMethod", {
     Default = "Self Couch + TP + Void",
     Callback = function(v) S.killMethod = tostring(v) logKill("Method: " .. S.killMethod) end,
 })
+KillSection:AddSlider("couchOffset", {
+    Text = "Couch Offset Y",
+    Min = -8,
+    Max = -1,
+    Default = S.couchOffset,
+    Increment = 0.1,
+    Suffix = " studs",
+    Callback = function(v) S.couchOffset = v end,
+})
 KillSection:AddButton({ Text = "Kill Target", Callback = function()
     local t = S.target
     if not t then return end
@@ -993,10 +1029,11 @@ KillSection:AddButton({ Text = "Bring Target", Callback = function()
         if not lHRP then return end
         local endTime = tick() + 8
         local sat = false
+        local offCF = CFrame.new(0, S.couchOffset, 0)
         while tick() < endTime do
             if tHum.Sit then sat = true break end
             if not tHRP.Parent then break end
-            pcall(function() lHRP.CFrame = tHRP.CFrame end)
+            pcall(function() lHRP.CFrame = tHRP.CFrame * offCF end)
             task.wait(0.05)
         end
         if sat then
@@ -1342,6 +1379,12 @@ ServerSection:AddButton({ Text = "Rejoin Server", Callback = function()
     pcall(function() TS:Teleport(game.PlaceId, LP) end)
     Velvet:Notify({ Title = "Rejoin", Content = "Teleporting...", Type = "info" })
 end })
+ServerSection:AddInput("spamTxt", {
+    Text = "Spam Message",
+    Placeholder = "text to spam",
+    Default = "",
+    Callback = function(v) S.spamTxt = v end,
+})
 ServerSection:AddToggle("spam", {
     Text = "Chat Spam",
     Default = S.spam,
@@ -1362,7 +1405,7 @@ ServerSection:AddToggle("spam", {
                             end
                         end)
                     end
-                    task.wait(S.spamD)
+                    task.wait(S.spamD or 3)
                 end
             end)
         end
@@ -1569,7 +1612,7 @@ end
 
 Velvet:Notify({
     Title = "APEX HUB",
-    Content = "v8.0 Loaded - " .. LP.Name,
+    Content = "v8.1 Loaded - " .. LP.Name,
     Duration = 4,
     Type = "success",
 })

@@ -1,7 +1,8 @@
--- APEX BROOKHAVEN v7.0 - Rayfield Gen2
+-- APEX BROOKHAVEN v8.0 - Velvet UI
 if _G.ApexBH_Cleanup then pcall(_G.ApexBH_Cleanup) end
 
-local Rayfield = loadstring(game:HttpGet("https://sirius.menu/gen2"))()
+local Velvet = loadstring(game:HttpGet("https://raw.githubusercontent.com/DexCodeSX/Velvet/main/Library.lua"))()
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
@@ -489,26 +490,34 @@ local function syncCarFly()
     end)
 end
 
-local Window = Rayfield:CreateWindow({
-    Name = "APEX HUB",
-    LoadingSubtitle = LP.Name,
-    ConfigurationSaving = { Enabled = false },
-    SidebarLayout = true,
+local Window = Velvet:CreateWindow({
+    Title = "APEX HUB",
+    SubTitle = "v8.0 - " .. LP.Name,
+    ToggleKey = Enum.KeyCode.RightShift,
+    ToggleIcon = "crown",
+    Width = 560,
+    Height = 400,
 })
 
-local PlayerTab = Window:CreateTab({ Name = "Player", Icon = 4483362458 })
-local TeleportTab = Window:CreateTab({ Name = "Teleport", Icon = 4483362458 })
-local VisualsTab = Window:CreateTab({ Name = "Visuals", Icon = 4483362458 })
-local TrollTab = Window:CreateTab({ Name = "Troll", Icon = 4483362458 })
-local KillTab = Window:CreateTab({ Name = "Kill", Icon = 4483362458 })
-local AvatarTab = Window:CreateTab({ Name = "Avatar", Icon = 4483362458 })
-local HouseTab = Window:CreateTab({ Name = "House", Icon = 4483362458 })
-local MusicTab = Window:CreateTab({ Name = "Music", Icon = 4483362458 })
-local ProtectionTab = Window:CreateTab({ Name = "Protection", Icon = 4483362458 })
-local MiscTab = Window:CreateTab({ Name = "Misc", Icon = 4483362458 })
+local PlayerTab = Window:AddTab("Player", "user")
+local TeleportTab = Window:AddTab("Teleport", "map-pin")
+local VisualsTab = Window:AddTab("Visuals", "eye")
+local TrollTab = Window:AddTab("Troll", "smile")
+local KillTab = Window:AddTab("Kill", "target")
+local AvatarTab = Window:AddTab("Avatar", "users")
+local HouseTab = Window:AddTab("House", "home")
+local MusicTab = Window:AddTab("Music", "music")
+local ProtectionTab = Window:AddTab("Protection", "shield")
+local MiscTab = Window:AddTab("Misc", "settings")
 
-local MoveSection = PlayerTab:CreateSection("Movement")
-MoveSection:CreateSlider({ Name = "Speed", Range = { 16, 250 }, Increment = 1, Suffix = " studs", CurrentValue = S.spd,
+local MoveSection = PlayerTab:AddSection("Movement")
+MoveSection:AddSlider("spd", {
+    Text = "Speed",
+    Min = 16,
+    Max = 250,
+    Default = S.spd,
+    Increment = 1,
+    Suffix = " studs",
     Callback = function(v)
         S.spd = v
         S.speed = true
@@ -516,8 +525,15 @@ MoveSection:CreateSlider({ Name = "Speed", Range = { 16, 250 }, Increment = 1, S
             local h = getHum()
             if h then h.WalkSpeed = S.spd end
         end)
-    end })
-MoveSection:CreateSlider({ Name = "JumpPower", Range = { 50, 400 }, Increment = 1, Suffix = " studs", CurrentValue = S.jmp,
+    end,
+})
+MoveSection:AddSlider("jmp", {
+    Text = "JumpPower",
+    Min = 50,
+    Max = 400,
+    Default = S.jmp,
+    Increment = 1,
+    Suffix = " studs",
     Callback = function(v)
         S.jmp = v
         S.jump = true
@@ -527,309 +543,397 @@ MoveSection:CreateSlider({ Name = "JumpPower", Range = { 50, 400 }, Increment = 
                 if h then h.UseJumpPower = true h.JumpPower = S.jmp end
             end)
         end
-    end })
-MoveSection:CreateToggle({ Name = "Infinite Jump", CurrentValue = S.infJump, Callback = function(v) S.infJump = v end })
-MoveSection:CreateToggle({ Name = "Noclip", CurrentValue = S.noclip, Callback = function(v)
-    S.noclip = v
-    if S.noclipConn then pcall(function() S.noclipConn:Disconnect() end) S.noclipConn = nil end
-    if not v then
-        local c = getChar()
-        if c then
-            for _, p in ipairs(c:GetDescendants()) do
-                if p:IsA("BasePart") then pcall(function() p.CanCollide = true end) end
+    end,
+})
+MoveSection:AddToggle("infJump", {
+    Text = "Infinite Jump",
+    Default = S.infJump,
+    Callback = function(v) S.infJump = v end,
+})
+MoveSection:AddToggle("noclip", {
+    Text = "Noclip",
+    Default = S.noclip,
+    Callback = function(v)
+        S.noclip = v
+        if S.noclipConn then pcall(function() S.noclipConn:Disconnect() end) S.noclipConn = nil end
+        if not v then
+            local c = getChar()
+            if c then
+                for _, p in ipairs(c:GetDescendants()) do
+                    if p:IsA("BasePart") then pcall(function() p.CanCollide = true end) end
+                end
             end
+            return
         end
-        return
-    end
-    S.noclipConn = RunService.Stepped:Connect(function()
-        if not S.noclip then return end
-        local c = getChar()
-        if not c then return end
-        for _, p in ipairs(c:GetDescendants()) do
-            if p:IsA("BasePart") and p.CanCollide then pcall(function() p.CanCollide = false end) end
-        end
-    end)
-    addConn(S.noclipConn)
-end })
-MoveSection:CreateButton({ Name = "Reset Movement", Callback = function()
-    S.speed = false
-    S.jump = false
-    S.spd = 16
-    S.jmp = 50
-    setLoop("phys", false)
-    setLoop("physj", false)
-    local h = getHum()
-    if h then h.WalkSpeed = 16 h.UseJumpPower = true h.JumpPower = 50 end
-end })
-
-local FlySection = PlayerTab:CreateSection("Fly / Camera")
-FlySection:CreateSlider({ Name = "Fly Speed", Range = { 10, 250 }, Increment = 1, Suffix = " studs", CurrentValue = S.flySpd,
-    Callback = function(v) S.flySpd = v end })
-FlySection:CreateToggle({ Name = "Fly Mode", CurrentValue = S.fly, Callback = function(v)
-    S.fly = v
-    syncPlayerFly()
-end })
-FlySection:CreateToggle({ Name = "Car Fly", CurrentValue = S.carFly, Callback = function(v)
-    S.carFly = v
-    syncCarFly()
-end })
-FlySection:CreateSlider({ Name = "Car Speed", Range = { 20, 250 }, Increment = 1, Suffix = " studs", CurrentValue = S.carSpd,
-    Callback = function(v) S.carSpd = v end })
-FlySection:CreateToggle({ Name = "Freecam", CurrentValue = S.freecam, Callback = function(v)
-    S.freecam = v
-    local cam = workspace.CurrentCamera
-    if not v then
-        setLoop("freecam", false)
+        S.noclipConn = RunService.Stepped:Connect(function()
+            if not S.noclip then return end
+            local c = getChar()
+            if not c then return end
+            for _, p in ipairs(c:GetDescendants()) do
+                if p:IsA("BasePart") and p.CanCollide then pcall(function() p.CanCollide = false end) end
+            end
+        end)
+        addConn(S.noclipConn)
+    end,
+})
+MoveSection:AddButton({
+    Text = "Reset Movement",
+    Callback = function()
+        S.speed = false
+        S.jump = false
+        S.spd = 16
+        S.jmp = 50
+        setLoop("phys", false)
+        setLoop("physj", false)
         local h = getHum()
-        if h and cam then pcall(function() cam.CameraType = Enum.CameraType.Custom cam.CameraSubject = h end) end
-        return
-    end
-    if not cam then return end
-    cam.CameraType = Enum.CameraType.Scriptable
-    local cf = cam.CFrame
-    setLoop("freecam", true, RunService.Heartbeat, function(dt)
-        if isTyping() then return end
-        local mv = Vector3.zero
-        if UIS:IsKeyDown(Enum.KeyCode.W) then mv = mv + cf.LookVector end
-        if UIS:IsKeyDown(Enum.KeyCode.S) then mv = mv - cf.LookVector end
-        if UIS:IsKeyDown(Enum.KeyCode.A) then mv = mv - cf.RightVector end
-        if UIS:IsKeyDown(Enum.KeyCode.D) then mv = mv + cf.RightVector end
-        if UIS:IsKeyDown(Enum.KeyCode.Space) then mv = mv + Vector3.new(0, 1, 0) end
-        if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then mv = mv - Vector3.new(0, 1, 0) end
-        cf = cf + mv * S.camSpd * dt
-        cam.CFrame = cf
-    end)
-end })
-FlySection:CreateSlider({ Name = "Freecam Speed", Range = { 5, 150 }, Increment = 1, Suffix = " studs", CurrentValue = S.camSpd,
-    Callback = function(v) S.camSpd = v end })
+        if h then h.WalkSpeed = 16 h.UseJumpPower = true h.JumpPower = 50 end
+        Velvet:Notify({ Title = "Reset", Content = "Movement restored", Type = "success" })
+    end,
+})
 
-local TPSection = TeleportTab:CreateSection("Locations")
+local FlySection = PlayerTab:AddSection("Fly / Camera")
+FlySection:AddSlider("flySpd", {
+    Text = "Fly Speed",
+    Min = 10,
+    Max = 250,
+    Default = S.flySpd,
+    Increment = 1,
+    Suffix = " studs",
+    Callback = function(v) S.flySpd = v end,
+})
+FlySection:AddToggle("fly", {
+    Text = "Fly Mode",
+    Default = S.fly,
+    Callback = function(v)
+        S.fly = v
+        syncPlayerFly()
+    end,
+})
+FlySection:AddToggle("carFly", {
+    Text = "Car Fly",
+    Default = S.carFly,
+    Callback = function(v)
+        S.carFly = v
+        syncCarFly()
+    end,
+})
+FlySection:AddSlider("carSpd", {
+    Text = "Car Speed",
+    Min = 20,
+    Max = 250,
+    Default = S.carSpd,
+    Increment = 1,
+    Suffix = " studs",
+    Callback = function(v) S.carSpd = v end,
+})
+FlySection:AddToggle("freecam", {
+    Text = "Freecam",
+    Default = S.freecam,
+    Callback = function(v)
+        S.freecam = v
+        local cam = workspace.CurrentCamera
+        if not v then
+            setLoop("freecam", false)
+            local h = getHum()
+            if h and cam then pcall(function() cam.CameraType = Enum.CameraType.Custom cam.CameraSubject = h end) end
+            return
+        end
+        if not cam then return end
+        cam.CameraType = Enum.CameraType.Scriptable
+        local cf = cam.CFrame
+        setLoop("freecam", true, RunService.Heartbeat, function(dt)
+            if isTyping() then return end
+            local mv = Vector3.zero
+            if UIS:IsKeyDown(Enum.KeyCode.W) then mv = mv + cf.LookVector end
+            if UIS:IsKeyDown(Enum.KeyCode.S) then mv = mv - cf.LookVector end
+            if UIS:IsKeyDown(Enum.KeyCode.A) then mv = mv - cf.RightVector end
+            if UIS:IsKeyDown(Enum.KeyCode.D) then mv = mv + cf.RightVector end
+            if UIS:IsKeyDown(Enum.KeyCode.Space) then mv = mv + Vector3.new(0, 1, 0) end
+            if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then mv = mv - Vector3.new(0, 1, 0) end
+            cf = cf + mv * S.camSpd * dt
+            cam.CFrame = cf
+        end)
+    end,
+})
+FlySection:AddSlider("camSpd", {
+    Text = "Freecam Speed",
+    Min = 5,
+    Max = 150,
+    Default = S.camSpd,
+    Increment = 1,
+    Suffix = " studs",
+    Callback = function(v) S.camSpd = v end,
+})
+
+local TPSection = TeleportTab:AddSection("Locations")
 local function tpTo(x, y, z, name)
     local r = getHRP()
     if r then
         r.CFrame = CFrame.new(x, y, z)
+        Velvet:Notify({ Title = "TP", Content = name or "Done", Type = "success" })
     end
 end
-TPSection:CreateButton({ Name = "Spawn", Callback = function() tpTo(4, 4, 2, "Spawn") end })
-TPSection:CreateButton({ Name = "Hospital", Callback = function() tpTo(-309, 4, 71, "Hospital") end })
-TPSection:CreateButton({ Name = "Criminal Base", Callback = function() tpTo(-119, -28, 235, "Criminal") end })
-TPSection:CreateButton({ Name = "Agency Base", Callback = function() tpTo(178, 3, -427, "Agency") end })
-TPSection:CreateButton({ Name = "Portal Agency", Callback = function() tpTo(672, 4, -296, "Portal") end })
-TPSection:CreateButton({ Name = "Brookhaven Electric", Callback = function() tpTo(236, 4, 829, "Electric") end })
-TPSection:CreateButton({ Name = "Above School", Callback = function() tpTo(-370, 50, 173, "School") end })
-TPSection:CreateButton({ Name = "Above Hotel", Callback = function() tpTo(233, 38, 214, "Hotel") end })
-TPSection:CreateButton({ Name = "Inside Apartment", Callback = function() tpTo(-8, 20, -161, "Apartment") end })
-TPSection:CreateButton({ Name = "Top of Mall", Callback = function() tpTo(144, 41, -148, "Mall") end })
-TPSection:CreateButton({ Name = "Mountain", Callback = function() tpTo(-670, 251, 765, "Mountain") end })
-TPSection:CreateButton({ Name = "Bank Interior", Callback = function() tpTo(-6, 18, 269, "Bank") end })
-TPSection:CreateButton({ Name = "Secret Location (Void)", Callback = function() tpTo(505, -75, 143, "Void") end })
-TPSection:CreateButton({ Name = "Secret 1", Callback = function() tpTo(223, -38, -153, "S1") end })
-TPSection:CreateButton({ Name = "Secret 2 (Mansion)", Callback = function() tpTo(-350, 45, -124, "Mansion") end })
-TPSection:CreateButton({ Name = "Secret 3 (Police)", Callback = function() tpTo(-151, 22, 8, "Police") end })
-TPSection:CreateButton({ Name = "Secret Workshop", Callback = function() tpTo(0, 4, -495, "Workshop") end })
-TPSection:CreateButton({ Name = "Limbo Platform", Callback = function() tpTo(17, -28, -61, "Limbo") end })
-TPSection:CreateButton({ Name = "Under Boat", Callback = function() tpTo(-108, 0, 873, "Boat") end })
-TPSection:CreateButton({ Name = "Billboard 1", Callback = function() tpTo(-242, 89, -549, "BB1") end })
-TPSection:CreateButton({ Name = "Save Position", Callback = function()
+TPSection:AddButton({ Text = "Spawn", Callback = function() tpTo(4, 4, 2, "Spawn") end })
+TPSection:AddButton({ Text = "Hospital", Callback = function() tpTo(-309, 4, 71, "Hospital") end })
+TPSection:AddButton({ Text = "Criminal Base", Callback = function() tpTo(-119, -28, 235, "Criminal") end })
+TPSection:AddButton({ Text = "Agency Base", Callback = function() tpTo(178, 3, -427, "Agency") end })
+TPSection:AddButton({ Text = "Portal Agency", Callback = function() tpTo(672, 4, -296, "Portal") end })
+TPSection:AddButton({ Text = "Brookhaven Electric", Callback = function() tpTo(236, 4, 829, "Electric") end })
+TPSection:AddButton({ Text = "Above School", Callback = function() tpTo(-370, 50, 173, "School") end })
+TPSection:AddButton({ Text = "Above Hotel", Callback = function() tpTo(233, 38, 214, "Hotel") end })
+TPSection:AddButton({ Text = "Inside Apartment", Callback = function() tpTo(-8, 20, -161, "Apartment") end })
+TPSection:AddButton({ Text = "Top of Mall", Callback = function() tpTo(144, 41, -148, "Mall") end })
+TPSection:AddButton({ Text = "Mountain", Callback = function() tpTo(-670, 251, 765, "Mountain") end })
+TPSection:AddButton({ Text = "Bank Interior", Callback = function() tpTo(-6, 18, 269, "Bank") end })
+TPSection:AddButton({ Text = "Secret Location (Void)", Callback = function() tpTo(505, -75, 143, "Void") end })
+TPSection:AddButton({ Text = "Secret 1", Callback = function() tpTo(223, -38, -153, "S1") end })
+TPSection:AddButton({ Text = "Secret 2 (Mansion)", Callback = function() tpTo(-350, 45, -124, "Mansion") end })
+TPSection:AddButton({ Text = "Secret 3 (Police)", Callback = function() tpTo(-151, 22, 8, "Police") end })
+TPSection:AddButton({ Text = "Secret Workshop", Callback = function() tpTo(0, 4, -495, "Workshop") end })
+TPSection:AddButton({ Text = "Limbo Platform", Callback = function() tpTo(17, -28, -61, "Limbo") end })
+TPSection:AddButton({ Text = "Under Boat", Callback = function() tpTo(-108, 0, 873, "Boat") end })
+TPSection:AddButton({ Text = "Billboard 1", Callback = function() tpTo(-242, 89, -549, "BB1") end })
+TPSection:AddButton({ Text = "Save Position", Callback = function()
     local r = getHRP()
-    if r then S.savedPos = r.CFrame end
+    if r then S.savedPos = r.CFrame Velvet:Notify({ Title = "Saved", Content = "Position stored", Type = "success" }) end
 end })
-TPSection:CreateButton({ Name = "TP to Saved", Callback = function()
+TPSection:AddButton({ Text = "TP to Saved", Callback = function()
     local r = getHRP()
-    if r and S.savedPos then r.CFrame = S.savedPos end
+    if r and S.savedPos then r.CFrame = S.savedPos Velvet:Notify({ Title = "TP", Content = "Back", Type = "success" })
+    else Velvet:Notify({ Title = "TP", Content = "No saved", Type = "warning" }) end
 end })
 
-local ESPBox = VisualsTab:CreateSection("ESP")
-ESPBox:CreateToggle({ Name = "ESP Players", CurrentValue = S.esp, Callback = function(v) S.esp = v end })
-ESPBox:CreateButton({ Name = "Color: Red", Callback = function() S.espCol = Color3.fromRGB(255, 80, 80) end })
-ESPBox:CreateButton({ Name = "Color: Green", Callback = function() S.espCol = Color3.fromRGB(80, 255, 80) end })
-ESPBox:CreateButton({ Name = "Color: Blue", Callback = function() S.espCol = Color3.fromRGB(80, 130, 255) end })
+local ESPBox = VisualsTab:AddSection("ESP")
+ESPBox:AddToggle("esp", {
+    Text = "ESP Players",
+    Default = S.esp,
+    Callback = function(v) S.esp = v end,
+})
+ESPBox:AddButton({ Text = "Color: Red", Callback = function() S.espCol = Color3.fromRGB(255, 80, 80) end })
+ESPBox:AddButton({ Text = "Color: Green", Callback = function() S.espCol = Color3.fromRGB(80, 255, 80) end })
+ESPBox:AddButton({ Text = "Color: Blue", Callback = function() S.espCol = Color3.fromRGB(80, 130, 255) end })
 
-local EnvBox = VisualsTab:CreateSection("Environment")
-EnvBox:CreateToggle({ Name = "Fullbright", CurrentValue = S.fullbright, Callback = function(v)
-    S.fullbright = v
-    if v then
-        pcall(function()
-            Light.Ambient = Color3.new(1, 1, 1)
-            Light.OutdoorAmbient = Color3.new(1, 1, 1)
-            Light.Brightness = 2
-        end)
-    else
-        pcall(function()
-            Light.Ambient = S.origAmbient
-            Light.OutdoorAmbient = S.origOutdoor
-            Light.Brightness = S.origBrightness
-        end)
-    end
-end })
-EnvBox:CreateToggle({ Name = "Shaders", CurrentValue = S.shaders, Callback = function(v)
-    S.shaders = v
-    local cc = Light:FindFirstChild("APEX_CC")
-    local bl = Light:FindFirstChild("APEX_BL")
-    if v then
-        if not cc then
-            cc = Instance.new("ColorCorrectionEffect")
-            cc.Name = "APEX_CC"
-            cc.Parent = Light
+local EnvBox = VisualsTab:AddSection("Environment")
+EnvBox:AddToggle("fullbright", {
+    Text = "Fullbright",
+    Default = S.fullbright,
+    Callback = function(v)
+        S.fullbright = v
+        if v then
+            pcall(function()
+                Light.Ambient = Color3.new(1, 1, 1)
+                Light.OutdoorAmbient = Color3.new(1, 1, 1)
+                Light.Brightness = 2
+            end)
+        else
+            pcall(function()
+                Light.Ambient = S.origAmbient
+                Light.OutdoorAmbient = S.origOutdoor
+                Light.Brightness = S.origBrightness
+            end)
         end
-        cc.Contrast = 0.25
-        cc.Saturation = 0.25
-        cc.Brightness = 0.04
-        if not bl then
-            bl = Instance.new("BloomEffect")
-            bl.Name = "APEX_BL"
-            bl.Parent = Light
-        end
-        bl.Intensity = 0.6
-        bl.Size = 24
-    else
-        if cc then cc:Destroy() end
-        if bl then bl:Destroy() end
-    end
-end })
-EnvBox:CreateToggle({ Name = "FPS Booster", CurrentValue = S.fpsBoost, Callback = function(v)
-    S.fpsBoost = v
-    if v then
-        S.fpsDisabled = {}
-        local list = workspace:GetDescendants()
-        for i = 1, #list do
-            local d = list[i]
-            if (d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Smoke") or d:IsA("Fire") or d:IsA("Sparkles") or d:IsA("Light")) and d.Enabled then
-                S.fpsDisabled[d] = true
-                pcall(function() d.Enabled = false end)
+    end,
+})
+EnvBox:AddToggle("shaders", {
+    Text = "Shaders",
+    Default = S.shaders,
+    Callback = function(v)
+        S.shaders = v
+        local cc = Light:FindFirstChild("APEX_CC")
+        local bl = Light:FindFirstChild("APEX_BL")
+        if v then
+            if not cc then
+                cc = Instance.new("ColorCorrectionEffect")
+                cc.Name = "APEX_CC"
+                cc.Parent = Light
             end
-            if i % 500 == 0 then task.wait() end
+            cc.Contrast = 0.25
+            cc.Saturation = 0.25
+            cc.Brightness = 0.04
+            if not bl then
+                bl = Instance.new("BloomEffect")
+                bl.Name = "APEX_BL"
+                bl.Parent = Light
+            end
+            bl.Intensity = 0.6
+            bl.Size = 24
+        else
+            if cc then cc:Destroy() end
+            if bl then bl:Destroy() end
         end
-        pcall(function()
-            Light.GlobalShadows = false
-            settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
-        end)
-    else
-        for inst, prop in pairs(S.fpsDisabled) do
-            pcall(function() if inst and inst.Parent then inst.Enabled = prop end end)
+    end,
+})
+EnvBox:AddToggle("fpsBoost", {
+    Text = "FPS Booster",
+    Default = S.fpsBoost,
+    Callback = function(v)
+        S.fpsBoost = v
+        if v then
+            S.fpsDisabled = {}
+            local list = workspace:GetDescendants()
+            for i = 1, #list do
+                local d = list[i]
+                if (d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Smoke") or d:IsA("Fire") or d:IsA("Sparkles") or d:IsA("Light")) and d.Enabled then
+                    S.fpsDisabled[d] = true
+                    pcall(function() d.Enabled = false end)
+                end
+                if i % 500 == 0 then task.wait() end
+            end
+            pcall(function()
+                Light.GlobalShadows = false
+                settings().Rendering.QualityLevel = Enum.QualityLevel.Level01
+            end)
+        else
+            for inst, prop in pairs(S.fpsDisabled) do
+                pcall(function() if inst and inst.Parent then inst.Enabled = prop end end)
+            end
+            table.clear(S.fpsDisabled)
+            pcall(function()
+                Light.GlobalShadows = true
+                settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic
+            end)
         end
-        table.clear(S.fpsDisabled)
-        pcall(function()
-            Light.GlobalShadows = true
-            settings().Rendering.QualityLevel = Enum.QualityLevel.Automatic
-        end)
-    end
-end })
-EnvBox:CreateToggle({ Name = "Invisible (Local)", CurrentValue = S.inv, Callback = function(v)
-    S.inv = v
-    local c = getChar()
-    if not c then return end
-    for _, d in ipairs(c:GetDescendants()) do
-        if d:IsA("BasePart") or d:IsA("Decal") then
-            pcall(function() d.LocalTransparencyModifier = v and 1 or 0 end)
-        end
-    end
-end })
-EnvBox:CreateToggle({ Name = "Rainbow Self", CurrentValue = S.rainbow, Callback = function(v)
-    S.rainbow = v
-    setLoop("rainbow", v, RunService.Heartbeat, function()
+    end,
+})
+EnvBox:AddToggle("inv", {
+    Text = "Invisible (Local)",
+    Default = S.inv,
+    Callback = function(v)
+        S.inv = v
         local c = getChar()
         if not c then return end
-        if os.clock() - S.rainT < 0.1 then return end
-        S.rainT = os.clock()
-        local col = Color3.fromHSV((os.clock() * 0.3) % 1, 1, 1)
         for _, d in ipairs(c:GetDescendants()) do
-            if d:IsA("BasePart") then pcall(function() d.Color = col end) end
+            if d:IsA("BasePart") or d:IsA("Decal") then
+                pcall(function() d.LocalTransparencyModifier = v and 1 or 0 end)
+            end
         end
-    end)
-end })
+    end,
+})
+EnvBox:AddToggle("rainbow", {
+    Text = "Rainbow Self",
+    Default = S.rainbow,
+    Callback = function(v)
+        S.rainbow = v
+        setLoop("rainbow", v, RunService.Heartbeat, function()
+            local c = getChar()
+            if not c then return end
+            if os.clock() - S.rainT < 0.1 then return end
+            S.rainT = os.clock()
+            local col = Color3.fromHSV((os.clock() * 0.3) % 1, 1, 1)
+            for _, d in ipairs(c:GetDescendants()) do
+                if d:IsA("BasePart") then pcall(function() d.Color = col end) end
+            end
+        end)
+    end,
+})
 
-local FollowSection = TrollTab:CreateSection("Follow Target")
+local FollowSection = TrollTab:AddSection("Follow Target")
 local targetList = {}
 for _, p in ipairs(Players:GetPlayers()) do
     if p ~= LP then table.insert(targetList, p.Name) end
 end
 if #targetList == 0 then targetList = {"(none)"} end
-local targetDropdown = FollowSection:CreateDropdown({
-    Name = "Select Target",
-    Options = targetList,
-    CurrentOption = {"(none)"},
+local targetDropdown = FollowSection:AddDropdown("target", {
+    Text = "Select Target",
+    Values = targetList,
+    Default = "(none)",
     Callback = function(v)
         S.target = Players:FindFirstChild(tostring(v))
-    end
+    end,
 })
-FollowSection:CreateToggle({ Name = "View Target", CurrentValue = S.view, Callback = function(v)
-    S.view = v
-    if v then
-        setLoop("view", true, RunService.Heartbeat, function()
+FollowSection:AddToggle("view", {
+    Text = "View Target",
+    Default = S.view,
+    Callback = function(v)
+        S.view = v
+        if v then
+            setLoop("view", true, RunService.Heartbeat, function()
+                local cam = workspace.CurrentCamera
+                local t = S.target
+                local th = t and t.Character and t.Character:FindFirstChildOfClass("Humanoid")
+                if th and cam and cam.CameraSubject ~= th then
+                    cam.CameraSubject = th
+                    cam.CameraType = Enum.CameraType.Custom
+                end
+            end)
+        else
+            setLoop("view", false)
             local cam = workspace.CurrentCamera
+            local h = getHum()
+            if cam and h then pcall(function() cam.CameraType = Enum.CameraType.Custom cam.CameraSubject = h end) end
+        end
+    end,
+})
+FollowSection:AddToggle("glue", {
+    Text = "Glue (Follow)",
+    Default = S.glue,
+    Callback = function(v)
+        S.glue = v
+        setLoop("glue", v, RunService.Heartbeat, function()
             local t = S.target
-            local th = t and t.Character and t.Character:FindFirstChildOfClass("Humanoid")
-            if th and cam and cam.CameraSubject ~= th then
-                cam.CameraSubject = th
-                cam.CameraType = Enum.CameraType.Custom
-            end
+            if not t or not t.Character then return end
+            local tr = t.Character:FindFirstChild("HumanoidRootPart")
+            local r = getHRP()
+            if tr and r then r.CFrame = tr.CFrame * CFrame.new(0, 0, 2) end
         end)
-    else
-        setLoop("view", false)
-        local cam = workspace.CurrentCamera
-        local h = getHum()
-        if cam and h then pcall(function() cam.CameraType = Enum.CameraType.Custom cam.CameraSubject = h end) end
-    end
-end })
-FollowSection:CreateToggle({ Name = "Glue (Follow)", CurrentValue = S.glue, Callback = function(v)
-    S.glue = v
-    setLoop("glue", v, RunService.Heartbeat, function()
-        local t = S.target
-        if not t or not t.Character then return end
-        local tr = t.Character:FindFirstChild("HumanoidRootPart")
-        local r = getHRP()
-        if tr and r then r.CFrame = tr.CFrame * CFrame.new(0, 0, 2) end
-    end)
-end })
-FollowSection:CreateToggle({ Name = "Headsit", CurrentValue = S.headsit, Callback = function(v)
-    S.headsit = v
-    setLoop("head", v, RunService.Heartbeat, function()
-        local t = S.target
-        if not t or not t.Character then return end
-        local head = t.Character:FindFirstChild("Head")
-        local r = getHRP()
-        if head and r then r.CFrame = head.CFrame * CFrame.new(0, 2.4, 0) end
-    end)
-end })
+    end,
+})
+FollowSection:AddToggle("headsit", {
+    Text = "Headsit",
+    Default = S.headsit,
+    Callback = function(v)
+        S.headsit = v
+        setLoop("head", v, RunService.Heartbeat, function()
+            local t = S.target
+            if not t or not t.Character then return end
+            local head = t.Character:FindFirstChild("Head")
+            local r = getHRP()
+            if head and r then r.CFrame = head.CFrame * CFrame.new(0, 2.4, 0) end
+        end)
+    end,
+})
 
-local SizeSection = TrollTab:CreateSection("Size + Tools")
-SizeSection:CreateButton({ Name = "Stay Small", Callback = function() clothesAction("CharacterSizeDown", 4) end })
-SizeSection:CreateButton({ Name = "Back to Size", Callback = function() clothesAction("CharacterSizeUp", 1) end })
-SizeSection:CreateButton({ Name = "Remove All Tools", Callback = function()
-    removeAllTools()
+local SizeSection = TrollTab:AddSection("Size + Tools")
+SizeSection:AddButton({ Text = "Stay Small", Callback = function() clothesAction("CharacterSizeDown", 4) end })
+SizeSection:AddButton({ Text = "Back to Size", Callback = function() clothesAction("CharacterSizeUp", 1) end })
+SizeSection:AddButton({ Text = "Remove All Tools", Callback = function()
+    local ok, n = removeAllTools()
+    if ok then Velvet:Notify({ Title = "Tools", Content = "Removed " .. tostring(n) .. " tools", Type = "success" })
+    else Velvet:Notify({ Title = "Tools", Content = tostring(n), Type = "error" }) end
 end })
-SizeSection:CreateDropdown({
-    Name = "House Number",
-    Options = {"1","2","3","4","5","6","7","11","12","13","14","15","16","17","18","19","20","21","22","23","24","28","29","30","31","32","33","34","35","36","37"},
-    CurrentOption = {"1"},
+SizeSection:AddDropdown("houseNum", {
+    Text = "House Number",
+    Values = {"1","2","3","4","5","6","7","11","12","13","14","15","16","17","18","19","20","21","22","23","24","28","29","30","31","32","33","34","35","36","37"},
+    Default = "1",
     Callback = function(v) S.selectedHouse = tostring(v) end,
 })
-SizeSection:CreateButton({ Name = "Give House Permission", Callback = function()
-    giveHousePermission(S.selectedHouse)
+SizeSection:AddButton({ Text = "Give House Permission", Callback = function()
+    local ok, err = giveHousePermission(S.selectedHouse)
+    if ok then Velvet:Notify({ Title = "House", Content = "Permission for #" .. S.selectedHouse, Type = "success" })
+    else Velvet:Notify({ Title = "House", Content = tostring(err), Type = "error" }) end
 end })
 
-local KillSection = KillTab:CreateSection("Kill Control")
+local KillSection = KillTab:AddSection("Kill Control")
 local killTargetList = {}
 for _, p in ipairs(Players:GetPlayers()) do
     if p ~= LP then table.insert(killTargetList, p.Name) end
 end
 if #killTargetList == 0 then killTargetList = {"(none)"} end
-local killTargetDropdown = KillSection:CreateDropdown({
-    Name = "Select Target",
-    Options = killTargetList,
-    CurrentOption = {"(none)"},
+local killTargetDropdown = KillSection:AddDropdown("killTarget", {
+    Text = "Select Target",
+    Values = killTargetList,
+    Default = "(none)",
     Callback = function(v)
         S.target = Players:FindFirstChild(tostring(v))
-    end
+    end,
 })
-KillSection:CreateDropdown({
-    Name = "Kill Method",
-    Options = {"Self Couch + TP + Void", "Self Couch + TP + Void (Fast)", "Give Couch to Target"},
-    CurrentOption = {"Self Couch + TP + Void"},
+KillSection:AddDropdown("killMethod", {
+    Text = "Kill Method",
+    Values = {"Self Couch + TP + Void", "Self Couch + TP + Void (Fast)", "Give Couch to Target"},
+    Default = "Self Couch + TP + Void",
     Callback = function(v) S.killMethod = tostring(v) logKill("Method: " .. S.killMethod) end,
 })
-KillSection:CreateButton({ Name = "Kill Target", Callback = function()
+KillSection:AddButton({ Text = "Kill Target", Callback = function()
     local t = S.target
     if not t then return end
     task.spawn(function()
@@ -841,14 +945,17 @@ KillSection:CreateButton({ Name = "Kill Target", Callback = function()
         else
             ok = killSelfCouchVoid(t, 0.03)
         end
+        Velvet:Notify({ Title = "Kill", Content = ok and ("Killed " .. t.Name) or "Failed (check log)", Type = ok and "success" or "error" })
     end)
 end })
-KillSection:CreateButton({ Name = "Kill All", Callback = function()
+KillSection:AddButton({ Text = "Kill All", Callback = function()
     task.spawn(function()
         local fast = S.killMethod == "Self Couch + TP + Void (Fast)"
         local interval = fast and 0.01 or 0.03
+        local n = 0
         for _, p in ipairs(Players:GetPlayers()) do
             if p ~= LP and p.Character then
+                n = n + 1
                 task.spawn(function()
                     if S.killMethod == "Give Couch to Target" then
                         killGiveCouch(p)
@@ -859,14 +966,15 @@ KillSection:CreateButton({ Name = "Kill All", Callback = function()
                 task.wait(0.5)
             end
         end
+        if n > 0 then Velvet:Notify({ Title = "Kill All", Content = n .. " targets", Type = "warning" }) end
     end)
 end })
-KillSection:CreateButton({ Name = "Void Target", Callback = function()
+KillSection:AddButton({ Text = "Void Target", Callback = function()
     local t = S.target
     if not t then return end
     task.spawn(function() killSelfCouchVoid(t, 0.03) end)
 end })
-KillSection:CreateButton({ Name = "Bring Target", Callback = function()
+KillSection:AddButton({ Text = "Bring Target", Callback = function()
     local t = S.target
     if not t or not t.Character then return end
     local tHRP = t.Character:FindFirstChild("HumanoidRootPart")
@@ -892,6 +1000,7 @@ KillSection:CreateButton({ Name = "Bring Target", Callback = function()
             task.wait(0.05)
         end
         if sat then
+            Velvet:Notify({ Title = "Bring", Content = t.Name .. " sat", Type = "success" })
             task.wait(0.5)
             pcall(function()
                 tHum.Sit = false
@@ -899,10 +1008,12 @@ KillSection:CreateButton({ Name = "Bring Target", Callback = function()
             end)
             task.wait(0.3)
             if tHRP.Parent then pcall(function() tHRP.CFrame = savedCF end) end
+        else
+            Velvet:Notify({ Title = "Bring", Content = "Did not sit", Type = "warning" })
         end
     end)
 end })
-KillSection:CreateButton({ Name = "TP to Target", Callback = function()
+KillSection:AddButton({ Text = "TP to Target", Callback = function()
     local t = S.target
     local r = getHRP()
     if t and t.Character and r then
@@ -910,27 +1021,31 @@ KillSection:CreateButton({ Name = "TP to Target", Callback = function()
         if tr then r.CFrame = tr.CFrame * CFrame.new(0, 0, 4) end
     end
 end })
-KillSection:CreateButton({ Name = "Kill Self", Callback = function()
+KillSection:AddButton({ Text = "Kill Self", Callback = function()
     local h = getHum()
     if h then h.Health = 0 end
 end })
 
-local AvRefresh = AvatarTab:CreateSection("Refresh / Copy")
-AvRefresh:CreateButton({ Name = "Refresh Character", Callback = function() refreshCharacter() end })
-AvRefresh:CreateButton({ Name = "Copy Body Colors", Callback = function()
+local AvRefresh = AvatarTab:AddSection("Refresh / Copy")
+AvRefresh:AddButton({ Text = "Refresh Character", Callback = function() refreshCharacter() end })
+AvRefresh:AddButton({ Text = "Copy Body Colors", Callback = function()
     local t = S.target
     if not t then return end
     copyBodyColors(t)
 end })
-AvRefresh:CreateButton({ Name = "Copy Full Avatar", Callback = function()
+AvRefresh:AddButton({ Text = "Copy Full Avatar", Callback = function()
     local t = S.target
     if not t then return end
     copyFullAvatar(t)
 end })
 
-local AvItems = AvatarTab:CreateSection("Items")
+local AvItems = AvatarTab:AddSection("Items")
 local function itemBtn(label, id)
-    AvItems:CreateButton({ Name = label, Callback = function() wearItem(id) end })
+    AvItems:AddButton({ Text = label, Callback = function()
+        local ok, err = wearItem(id)
+        if ok then Velvet:Notify({ Title = "Avatar", Content = label, Type = "success" })
+        else Velvet:Notify({ Title = "Avatar", Content = tostring(err), Type = "error" }) end
+    end })
 end
 itemBtn("Dominus Frigidus", 48545806)
 itemBtn("Dominus Infernus", 31101391)
@@ -941,9 +1056,13 @@ itemBtn("Valk Emerald", 2830437685)
 itemBtn("Valk Ice", 4390891467)
 itemBtn("Valk Shine Time", 1180433861)
 
-local AvChars = AvatarTab:CreateSection("Characters")
+local AvChars = AvatarTab:AddSection("Characters")
 local function charBtn(label, parts, name)
-    AvChars:CreateButton({ Name = label, Callback = function() setCharacterChange(parts, name or "APEX") end })
+    AvChars:AddButton({ Text = label, Callback = function()
+        local ok, err = setCharacterChange(parts, name or "APEX")
+        if ok then Velvet:Notify({ Title = "Avatar", Content = label, Type = "success" })
+        else Velvet:Notify({ Title = "Avatar", Content = tostring(err), Type = "error" }) end
+    end })
 end
 charBtn("Headless", {1,1,1,1,1,134082579})
 charBtn("The Overseer", {81725326,81725366,81725392,1,1,1})
@@ -952,9 +1071,12 @@ charBtn("Korblox", {139607770,139607625,139607570,139607718,139607673,1})
 charBtn("Ice Knight", {1,139572697,139572600,139572888,139572789,139572973})
 charBtn("Small Men (Troll)", {14731377941,14731377894,14731377875,14731384498,14731377938,0}, "Stick Bug")
 
-local AvHorror = AvatarTab:CreateSection("Horror Skins")
+local AvHorror = AvatarTab:AddSection("Horror Skins")
 local function horrorBtn(label, id)
-    AvHorror:CreateButton({ Name = label, Callback = function() wearItem(id) end })
+    AvHorror:AddButton({ Text = label, Callback = function()
+        local ok = wearItem(id)
+        if ok then Velvet:Notify({ Title = "Avatar", Content = label, Type = "success" }) end
+    end })
 end
 horrorBtn("Jeff The Killer", 14502327402)
 horrorBtn("Smile Dog", 14761007249)
@@ -965,13 +1087,13 @@ horrorBtn("Scary Girl", 14567023223)
 horrorBtn("Eyes", 14701936208)
 horrorBtn("BackRooms", 14808582694)
 
-local HouseSection = HouseTab:CreateSection("House Controls")
-HouseSection:CreateButton({ Name = "Curtains (Open/Close)", Callback = function() houseAction("Curtains") end })
-HouseSection:CreateButton({ Name = "Lock/Unlock Doors", Callback = function() houseAction("LockDoors") end })
-HouseSection:CreateButton({ Name = "Garage Door", Callback = function() houseAction("GarageDoor") end })
-HouseSection:CreateButton({ Name = "Fire ON", Callback = function() houseAction("PlayerWantsFireOnFirePassNotShowingAnyone") end })
-HouseSection:CreateButton({ Name = "Sell House", Callback = function() houseChoice("PlayerSellHouse") end })
-HouseSection:CreateButton({ Name = "Remove House Ban (Try)", Callback = function()
+local HouseSection = HouseTab:AddSection("House Controls")
+HouseSection:AddButton({ Text = "Curtains (Open/Close)", Callback = function() houseAction("Curtains") end })
+HouseSection:AddButton({ Text = "Lock/Unlock Doors", Callback = function() houseAction("LockDoors") end })
+HouseSection:AddButton({ Text = "Garage Door", Callback = function() houseAction("GarageDoor") end })
+HouseSection:AddButton({ Text = "Fire ON", Callback = function() houseAction("PlayerWantsFireOnFirePassNotShowingAnyone") end })
+HouseSection:AddButton({ Text = "Sell House", Callback = function() houseChoice("PlayerSellHouse") end })
+HouseSection:AddButton({ Text = "Remove House Ban (Try)", Callback = function()
     local re, choice = getHouseRemote(), getHouseChoiceRemote()
     local attempts = {
         {remote = re, args = {"UnbanHouse"}},
@@ -984,38 +1106,47 @@ HouseSection:CreateButton({ Name = "Remove House Ban (Try)", Callback = function
         if a.remote then pcall(function() a.remote:FireServer(unpack(a.args)) end) end
     end
 end })
-HouseSection:CreateToggle({ Name = "Auto Unban House", CurrentValue = S.autoUnban, Callback = function(v)
-    S.autoUnban = v
-    if S.unbanConn then pcall(function() S.unbanConn:Disconnect() end) S.unbanConn = nil end
-    if not v then return end
-    S.unbanConn = RunService.Heartbeat:Connect(function()
-        if not S.autoUnban then return end
-        if os.clock() - (S.lastUnbanTry or 0) < 3 then return end
-        S.lastUnbanTry = os.clock()
-        local re, choice = getHouseRemote(), getHouseChoiceRemote()
-        local attempts = {
-            {remote = re, args = {"UnbanHouse"}},
-            {remote = re, args = {"RemoveHouseBan"}},
-            {remote = re, args = {"Unban"}},
-            {remote = choice, args = {"UnbanHouse"}},
-            {remote = choice, args = {"RemoveHouseBan"}},
-        }
-        for _, a in ipairs(attempts) do
-            if a.remote then pcall(function() a.remote:FireServer(unpack(a.args)) end) end
-        end
-    end)
-    addConn(S.unbanConn)
-end })
+HouseSection:AddToggle("autoUnban", {
+    Text = "Auto Unban House",
+    Default = S.autoUnban,
+    Callback = function(v)
+        S.autoUnban = v
+        if S.unbanConn then pcall(function() S.unbanConn:Disconnect() end) S.unbanConn = nil end
+        if not v then return end
+        S.unbanConn = RunService.Heartbeat:Connect(function()
+            if not S.autoUnban then return end
+            if os.clock() - (S.lastUnbanTry or 0) < 3 then return end
+            S.lastUnbanTry = os.clock()
+            local re, choice = getHouseRemote(), getHouseChoiceRemote()
+            local attempts = {
+                {remote = re, args = {"UnbanHouse"}},
+                {remote = re, args = {"RemoveHouseBan"}},
+                {remote = re, args = {"Unban"}},
+                {remote = choice, args = {"UnbanHouse"}},
+                {remote = choice, args = {"RemoveHouseBan"}},
+            }
+            for _, a in ipairs(attempts) do
+                if a.remote then pcall(function() a.remote:FireServer(unpack(a.args)) end) end
+            end
+        end)
+        addConn(S.unbanConn)
+    end,
+})
 
-local MusicCust = MusicTab:CreateSection("Custom ID")
+local MusicCust = MusicTab:AddSection("Custom ID")
 local musicId = ""
-MusicCust:CreateInput({ Name = "Music ID", PlaceholderText = "Paste ID", CurrentValue = "", Callback = function(v) musicId = v end })
-MusicCust:CreateButton({ Name = "Play Music", Callback = function()
+MusicCust:AddInput("musicId", {
+    Text = "Music ID",
+    Placeholder = "Paste ID",
+    Default = "",
+    Callback = function(v) musicId = v end,
+})
+MusicCust:AddButton({ Text = "Play Music", Callback = function()
     if musicId ~= "" then playCarMusic(musicId) end
 end })
-local MusicSiren = MusicTab:CreateSection("Sirens")
+local MusicSiren = MusicTab:AddSection("Sirens")
 local function musicBtn(sec, label, id)
-    sec:CreateButton({ Name = label, Callback = function() playCarMusic(id) end })
+    sec:AddButton({ Text = label, Callback = function() playCarMusic(id) end })
 end
 musicBtn(MusicSiren, "Sirene", "530137633")
 musicBtn(MusicSiren, "Siren Head", "5681392704")
@@ -1023,13 +1154,13 @@ musicBtn(MusicSiren, "Siren Head Alert", "5681392074")
 musicBtn(MusicSiren, "Alert", "1001651643")
 musicBtn(MusicSiren, "Nuke Siren", "6525690145")
 musicBtn(MusicSiren, "WarGames Alarm", "4526853870")
-local MusicSongs = MusicTab:CreateSection("Songs")
+local MusicSongs = MusicTab:AddSection("Songs")
 musicBtn(MusicSongs, "Moskau", "135055100")
 musicBtn(MusicSongs, "Darkie", "7886361473")
 musicBtn(MusicSongs, "2 Guns", "17422075096")
 musicBtn(MusicSongs, "Bomba", "6896306675")
 musicBtn(MusicSongs, "Mafia", "6674211522")
-local MusicScary = MusicTab:CreateSection("Scary / Funny")
+local MusicScary = MusicTab:AddSection("Scary / Funny")
 musicBtn(MusicScary, "Torture Scream", "147758746")
 musicBtn(MusicScary, "Scary Scream", "8325519723")
 musicBtn(MusicScary, "Kira Laugh", "6189662330")
@@ -1037,8 +1168,8 @@ musicBtn(MusicScary, "Demon Song", "3441003140")
 musicBtn(MusicScary, "Coca Cola ESTUNA", "7944055563")
 musicBtn(MusicScary, "Funny Scream", "9094639541")
 
-local ProtCore = ProtectionTab:CreateSection("Core")
-local ProtAdv = ProtectionTab:CreateSection("Advanced")
+local ProtCore = ProtectionTab:AddSection("Core")
+local ProtAdv = ProtectionTab:AddSection("Advanced")
 local function syncProtect()
     local anyOn = S.antiVoid or S.antiFling or S.antiSit or S.antiTP
         or S.antiRagdoll or S.antiFreeze or S.antiInvis or S.antiBring
@@ -1108,84 +1239,145 @@ local function syncProtect()
         end
     end)
 end
-ProtCore:CreateToggle({ Name = "Anti-Void", CurrentValue = S.antiVoid, Callback = function(v) S.antiVoid = v syncProtect() end })
-ProtCore:CreateToggle({ Name = "Anti-Fling", CurrentValue = S.antiFling, Callback = function(v) S.antiFling = v syncProtect() end })
-ProtCore:CreateToggle({ Name = "Anti-Sit", CurrentValue = S.antiSit, Callback = function(v) S.antiSit = v syncProtect() end })
-ProtCore:CreateToggle({ Name = "Anti-Ragdoll", CurrentValue = S.antiRagdoll, Callback = function(v) S.antiRagdoll = v syncProtect() end })
-ProtCore:CreateToggle({ Name = "Anti-Freeze", CurrentValue = S.antiFreeze, Callback = function(v) S.antiFreeze = v syncProtect() end })
-ProtCore:CreateToggle({ Name = "Anti-Jump", CurrentValue = S.antiJump, Callback = function(v)
-    S.antiJump = v
-    local h = getHum()
-    if h then
-        if v then
-            pcall(function() h.UseJumpPower = true h.JumpPower = 0 end)
-        else
-            pcall(function() h.UseJumpPower = true h.JumpPower = S.jmp end)
+ProtCore:AddToggle("antiVoid", {
+    Text = "Anti-Void",
+    Default = S.antiVoid,
+    Callback = function(v) S.antiVoid = v syncProtect() end,
+})
+ProtCore:AddToggle("antiFling", {
+    Text = "Anti-Fling",
+    Default = S.antiFling,
+    Callback = function(v) S.antiFling = v syncProtect() end,
+})
+ProtCore:AddToggle("antiSit", {
+    Text = "Anti-Sit",
+    Default = S.antiSit,
+    Callback = function(v) S.antiSit = v syncProtect() end,
+})
+ProtCore:AddToggle("antiRagdoll", {
+    Text = "Anti-Ragdoll",
+    Default = S.antiRagdoll,
+    Callback = function(v) S.antiRagdoll = v syncProtect() end,
+})
+ProtCore:AddToggle("antiFreeze", {
+    Text = "Anti-Freeze",
+    Default = S.antiFreeze,
+    Callback = function(v) S.antiFreeze = v syncProtect() end,
+})
+ProtCore:AddToggle("antiJump", {
+    Text = "Anti-Jump",
+    Default = S.antiJump,
+    Callback = function(v)
+        S.antiJump = v
+        local h = getHum()
+        if h then
+            if v then
+                pcall(function() h.UseJumpPower = true h.JumpPower = 0 end)
+            else
+                pcall(function() h.UseJumpPower = true h.JumpPower = S.jmp end)
+            end
         end
-    end
-    syncProtect()
-end })
-ProtCore:CreateToggle({ Name = "Anti-Kick (metatable)", CurrentValue = S.antiKick, Callback = function(v)
-    S.antiKick = v
-    if S.antiKickHooked or not v then
         syncProtect()
-        return
-    end
-    local ok, mt = pcall(getrawmetatable, game)
-    if not ok or not mt then return end
-    local okRO = pcall(setreadonly, mt, false)
-    if not okRO then return end
-    local oldNamecall = mt.__namecall
-    local okHook = pcall(function()
-        mt.__namecall = newcclosure(function(self, ...)
-            if S.antiKick and getnamecallmethod() == "Kick" then return nil end
-            return oldNamecall(self, ...)
+    end,
+})
+ProtCore:AddToggle("antiKick", {
+    Text = "Anti-Kick (metatable)",
+    Default = S.antiKick,
+    Callback = function(v)
+        S.antiKick = v
+        if S.antiKickHooked or not v then
+            syncProtect()
+            return
+        end
+        local ok, mt = pcall(getrawmetatable, game)
+        if not ok or not mt then return end
+        local okRO = pcall(setreadonly, mt, false)
+        if not okRO then return end
+        local oldNamecall = mt.__namecall
+        local okHook = pcall(function()
+            mt.__namecall = newcclosure(function(self, ...)
+                if S.antiKick and getnamecallmethod() == "Kick" then return nil end
+                return oldNamecall(self, ...)
+            end)
         end)
-    end)
-    pcall(setreadonly, mt, true)
-    if okHook then
-        S.antiKickHooked = true
-    end
-    syncProtect()
-end })
-ProtAdv:CreateToggle({ Name = "Anti-Car", CurrentValue = S.antiCar, Callback = function(v) S.antiCar = v syncProtect() end })
-ProtAdv:CreateToggle({ Name = "Anti-Bug (Auto-Heal)", CurrentValue = S.antiBug, Callback = function(v) S.antiBug = v syncProtect() end })
-ProtAdv:CreateToggle({ Name = "Anti-TP", CurrentValue = S.antiTP, Callback = function(v) S.antiTP = v syncProtect() end })
-ProtAdv:CreateToggle({ Name = "Anti-Bring", CurrentValue = S.antiBring, Callback = function(v) S.antiBring = v syncProtect() end })
-ProtAdv:CreateToggle({ Name = "Anti-Invisible", CurrentValue = S.antiInvis, Callback = function(v) S.antiInvis = v syncProtect() end })
-ProtAdv:CreateButton({ Name = "Reset Character", Callback = function()
+        pcall(setreadonly, mt, true)
+        if okHook then
+            S.antiKickHooked = true
+        end
+        syncProtect()
+    end,
+})
+ProtAdv:AddToggle("antiCar", {
+    Text = "Anti-Car",
+    Default = S.antiCar,
+    Callback = function(v) S.antiCar = v syncProtect() end,
+})
+ProtAdv:AddToggle("antiBug", {
+    Text = "Anti-Bug (Auto-Heal)",
+    Default = S.antiBug,
+    Callback = function(v) S.antiBug = v syncProtect() end,
+})
+ProtAdv:AddToggle("antiTP", {
+    Text = "Anti-TP",
+    Default = S.antiTP,
+    Callback = function(v) S.antiTP = v syncProtect() end,
+})
+ProtAdv:AddToggle("antiBring", {
+    Text = "Anti-Bring",
+    Default = S.antiBring,
+    Callback = function(v) S.antiBring = v syncProtect() end,
+})
+ProtAdv:AddToggle("antiInvis", {
+    Text = "Anti-Invisible",
+    Default = S.antiInvis,
+    Callback = function(v) S.antiInvis = v syncProtect() end,
+})
+ProtAdv:AddButton({ Text = "Reset Character", Callback = function()
     local h = getHum()
     if h then h.Health = 0 end
 end })
 
-local ServerSection = MiscTab:CreateSection("Server")
-ServerSection:CreateButton({ Name = "Rejoin Server", Callback = function()
+local ServerSection = MiscTab:AddSection("Server")
+ServerSection:AddButton({ Text = "Rejoin Server", Callback = function()
     pcall(function() TS:Teleport(game.PlaceId, LP) end)
+    Velvet:Notify({ Title = "Rejoin", Content = "Teleporting...", Type = "info" })
 end })
-ServerSection:CreateToggle({ Name = "Chat Spam", CurrentValue = S.spam, Callback = function(v)
-    S.spam = v
-    if v then
-        task.spawn(function()
-            while S.spam do
-                if S.spamTxt ~= "" then
-                    pcall(function()
-                        local evt = RS:FindFirstChild("DefaultChatSystemChatEvents")
-                        if evt then
-                            local req = evt:FindFirstChild("SayMessageRequest")
-                            if req then
-                                req:FireServer(S.spamTxt, "All")
-                                return
+ServerSection:AddToggle("spam", {
+    Text = "Chat Spam",
+    Default = S.spam,
+    Callback = function(v)
+        S.spam = v
+        if v then
+            task.spawn(function()
+                while S.spam do
+                    if S.spamTxt ~= "" then
+                        pcall(function()
+                            local evt = RS:FindFirstChild("DefaultChatSystemChatEvents")
+                            if evt then
+                                local req = evt:FindFirstChild("SayMessageRequest")
+                                if req then
+                                    req:FireServer(S.spamTxt, "All")
+                                    return
+                                end
                             end
-                        end
-                    end)
+                        end)
+                    end
+                    task.wait(S.spamD)
                 end
-                task.wait(S.spamD)
-            end
-        end)
-    end
-end })
-ServerSection:CreateSlider({ Name = "Spam Delay", Range = { 1, 10 }, Increment = 1, Suffix = " s", CurrentValue = S.spamD, Callback = function(v) S.spamD = v end })
-ServerSection:CreateButton({ Name = "Fix Movement", Callback = function()
+            end)
+        end
+    end,
+})
+ServerSection:AddSlider("spamD", {
+    Text = "Spam Delay",
+    Min = 1,
+    Max = 10,
+    Default = S.spamD,
+    Increment = 1,
+    Suffix = " s",
+    Callback = function(v) S.spamD = v end,
+})
+ServerSection:AddButton({ Text = "Fix Movement", Callback = function()
     local h, r = getHum(), getHRP()
     if h then
         pcall(function()
@@ -1207,20 +1399,34 @@ ServerSection:CreateButton({ Name = "Fix Movement", Callback = function()
     end
     local tb = UIS:GetFocusedTextBox()
     if tb then pcall(function() tb:ReleaseFocus() end) end
+    Velvet:Notify({ Title = "Movement", Content = "Fixed", Type = "success" })
 end })
-ServerSection:CreateToggle({ Name = "Shiftlock", CurrentValue = S.shiftlock, Callback = function(v)
-    S.shiftlock = v
-    pcall(function() LP.DevEnableMouseLock = v end)
-end })
-ServerSection:CreateButton({ Name = "Unload / Destroy", Callback = function()
+ServerSection:AddToggle("shiftlock", {
+    Text = "Shiftlock",
+    Default = S.shiftlock,
+    Callback = function(v)
+        S.shiftlock = v
+        pcall(function() LP.DevEnableMouseLock = v end)
+    end,
+})
+ServerSection:AddButton({ Text = "Unload / Destroy", Callback = function()
     if _G.ApexBH_Cleanup then pcall(_G.ApexBH_Cleanup) end
 end })
 
-local JobSection = MiscTab:CreateSection("Jobs / Tools")
-JobSection:CreateButton({ Name = "Bank Job (Police)", Callback = function() giveJob("5183368649", "17441252635") end })
-JobSection:CreateButton({ Name = "Get Bomb", Callback = function() giveSelfTool("Bomb") end })
-JobSection:CreateButton({ Name = "Get Bank KeyCard", Callback = function() giveSelfTool("BankKeyCard") end })
-JobSection:CreateButton({ Name = "Get Couch", Callback = function() giveSelfTool("Couch") end })
+local JobSection = MiscTab:AddSection("Jobs / Tools")
+JobSection:AddButton({ Text = "Bank Job (Police)", Callback = function() giveJob("5183368649", "17441252635") Velvet:Notify({ Title = "Job", Content = "Bank Job", Type = "success" }) end })
+JobSection:AddButton({ Text = "Get Bomb", Callback = function()
+    local ok, err = giveSelfTool("Bomb")
+    Velvet:Notify({ Title = "Tool", Content = ok and "Bomb" or tostring(err), Type = ok and "success" or "error" })
+end })
+JobSection:AddButton({ Text = "Get Bank KeyCard", Callback = function()
+    local ok, err = giveSelfTool("BankKeyCard")
+    Velvet:Notify({ Title = "Tool", Content = ok and "KeyCard" or tostring(err), Type = ok and "success" or "error" })
+end })
+JobSection:AddButton({ Text = "Get Couch", Callback = function()
+    local ok, err = giveSelfTool("Couch")
+    Velvet:Notify({ Title = "Tool", Content = ok and "Couch" or tostring(err), Type = ok and "success" or "error" })
+end })
 
 addConn(UIS.JumpRequest:Connect(function()
     if S.antiJump then return end
@@ -1357,11 +1563,13 @@ _G.ApexBH_Cleanup = function()
     for _, ch in ipairs(Light:GetChildren()) do
         if ch.Name:sub(1, 5) == "APEX_" then pcall(function() ch:Destroy() end) end
     end
+    pcall(function() Velvet:Destroy() end)
     _G.ApexBH_Cleanup = nil
 end
 
-Window:Notify({
+Velvet:Notify({
     Title = "APEX HUB",
-    Content = "v7.0 Loaded - " .. LP.Name,
+    Content = "v8.0 Loaded - " .. LP.Name,
     Duration = 4,
+    Type = "success",
 })

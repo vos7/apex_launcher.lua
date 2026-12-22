@@ -1,4 +1,4 @@
--- APEX BLOX FRUITS v2 - Single File - Sea 1/2/3 Auto Detect - Redz Paths - Airflow UI
+
 if _G.ApexBF_Cleanup then pcall(_G.ApexBF_Cleanup) end
 
 local Airflow = loadstring(game:HttpGet("https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau"))()

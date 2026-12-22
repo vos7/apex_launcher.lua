@@ -309,7 +309,7 @@ local function detectCurrentScript()
 end
 
 local detectedScript, detectedReason = detectCurrentScript()
-print(string.format("[APEX LAUNCHER v10.0] Game: %s | PlaceId: %s | Detected: %s (%s)",
+print(string.format("[APEX LAUNCHER v10.1] Game: %s | PlaceId: %s | Detected: %s (%s)",
     game.Name, tostring(game.PlaceId),
     detectedScript and detectedScript.scriptName or "NONE",
     tostring(detectedReason)))
@@ -498,6 +498,7 @@ local function attemptJoin(script, onError, onSuccess, onLog)
     end)
 end
 
+-- ===== التعديل الجديد: تغليف الكود في دالة vararg =====
 local function executeScript(script, onError, onSuccess)
     task.spawn(function()
         local src, used, chunk = fetchFirstWorking(script.urls or script.url)
@@ -539,6 +540,7 @@ local function executeScript(script, onError, onSuccess)
         end)
     end)
 end
+-- =======================================================
 
 local Window = Airflow:CreateWindow({
     Name = "APEX LAUNCHER",
@@ -1141,4 +1143,4 @@ _G.ApexLauncher_Cleanup = function()
     _G.ApexLauncher_Cleanup = nil
 end
 
-print("[APEX LAUNCHER v10.0] Loaded")
+print("[APEX LAUNCHER v10.1] Loaded")

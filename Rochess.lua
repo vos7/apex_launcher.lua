@@ -14,21 +14,11 @@ local IS_MOBILE = UserInputService.TouchEnabled and not UserInputService.MouseEn
 local App, gameEngine, gameBot
 local modulesReady = false
 
-local function deepFind(root, names)
-    if not root then return nil end
-    for _, n in ipairs(names) do
-        local d = root:FindFirstChild(n, true)
-        if d and d:IsA("ModuleScript") then return d end
-    end
-    return nil
-end
-
 local function tryLoadModules()
     if modulesReady then return true end
     if not App then
         local cc = ReplicatedStorage:FindFirstChild("ChessClient")
-        local am = cc and (cc:FindFirstChild("App") or deepFind(cc, {"App"}))
-        if not am then am = deepFind(ReplicatedStorage, {"App"}) end
+        local am = cc and cc:FindFirstChild("App")
         if am then
             local ok, mod = pcall(require, am)
             if ok and type(mod) == "table" then App = mod end
@@ -37,24 +27,21 @@ local function tryLoadModules()
     local chess = ReplicatedStorage:FindFirstChild("Chess")
     if chess then
         if not gameEngine then
-            local em = chess:FindFirstChild("Engine") or deepFind(chess, {"Engine", "ChessEngine"})
+            local em = chess:FindFirstChild("Engine")
             if em then
                 local ok, e = pcall(require, em)
                 if ok and type(e) == "table" then gameEngine = e end
             end
         end
         if not gameBot then
-            local bm = chess:FindFirstChild("Bot") or deepFind(chess, {"Bot", "ChessBot"})
+            local bm = chess:FindFirstChild("Bot")
             if bm then
                 local ok, b = pcall(require, bm)
                 if ok and type(b) == "table" then gameBot = b end
             end
         end
     end
-    if App and gameEngine and gameBot then
-        modulesReady = true
-        return true
-    end
+    if App and gameEngine and gameBot then modulesReady = true return true end
     return false
 end
 
@@ -68,57 +55,28 @@ task.spawn(function()
 end)
 
 local PROMO_TYPE = { q = 5, r = 4, b = 3, n = 2 }
-local FILE_MAP = { a = 1, b = 2, c = 3, d = 4, e = 5, f = 6, g = 7, h = 8 }
-
-local function fallbackAlgToIndex64(alg)
-    if type(alg) ~= "string" or #alg < 2 then return nil end
-    local f = FILE_MAP[string.sub(alg, 1, 1)]
-    local r = tonumber(string.sub(alg, 2, 2))
-    if not f or not r then return nil end
-    return (r - 1) * 8 + (f - 1)
-end
-
-local function algToIdx(alg)
-    if gameEngine and type(gameEngine.algToIndex64) == "function" then
-        local ok, idx = pcall(gameEngine.algToIndex64, alg)
-        if ok and type(idx) == "number" then return idx end
-    end
-    return fallbackAlgToIndex64(alg)
-end
 
 local OPENING_BOOK = {
     ["rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQ w"] = { "e2e4", "d2d4", "g1f3", "c2c4" },
-    ["rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQ w"] = { "d2d4", "b1c3", "f1c4" },
     ["rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQ b"] = { "e7e5", "c7c5", "e7e6", "c7c6" },
     ["rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQ w"] = { "g1f3", "b1c3", "f1c4", "d2d4" },
     ["rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQ b"] = { "b8c6", "g8f6", "d7d6" },
     ["r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQ w"] = { "f1b5", "f1c4", "d2d4", "b1c3" },
-    ["r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQ b"] = { "g8f6", "f8c5", "d7d6" },
-    ["rnbqkbnr/pppp1ppp/8/4p3/2B1P3/8/PPPP1PPP/RNBQ b"] = { "g8f6", "b8c6", "f8c5" },
-    ["rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQ w"] = { "g1f3", "b1c3", "d2d4", "c2c3" },
-    ["rnbqkbnr/pp1ppppp/8/2p5/4P3/5N2/PPPP1PPP/RNBQ b"] = { "d7d6", "b8c6", "e7e6", "g8f6" },
-    ["rnbqkbnr/pp1ppppp/8/2p5/4P3/2N5/PPPP1PPP/R1BQKBNR b"] = { "b8c6", "g8f6", "d7d6" },
-    ["rnbqkbnr/pppp1ppp/4p3/8/4P3/8/PPPP1PPP/RNBQ w"] = { "d2d4", "b1c3", "f1d3", "g1f3" },
-    ["rnbqkbnr/pppp1ppp/4p3/8/3PP3/8/PPP2PPP/RNBQ b"] = { "d7d5", "c7c5", "g8f6" },
-    ["rnbqkbnr/pp1p1ppp/4p3/2p5/3PP3/8/PPP2PPP/RNBQ w"] = { "g1f3", "c2c3", "d4d5" },
+    ["rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQ w"] = { "g1f3", "b1c3", "d2d4" },
+    ["rnbqkbnr/pp1ppppp/8/2p5/4P3/5N2/PPPP1PPP/RNBQ b"] = { "d7d6", "b8c6", "g8f6" },
+    ["rnbqkbnr/pppp1ppp/4p3/8/4P3/8/PPPP1PPP/RNBQ w"] = { "d2d4", "b1c3", "f1d3" },
     ["rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQ b"] = { "g8f6", "d7d5", "e7e6" },
-    ["rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQ w"] = { "c2c4", "g1f3", "c1f4" },
-    ["rnbqkbnr/ppp1pppp/8/3p4/2PP4/8/PP2PPPP/RNBQ b"] = { "e7e6", "c7c6", "d5c4" },
-    ["rnbqkbnr/ppp1pppp/8/8/2pP4/8/PP2PPPP/RNBQ w"] = { "e2e3", "g1f3", "e2e4" },
+    ["rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQ w"] = { "c2c4", "g1f3" },
     ["rnbqkbnr/pppppppp/8/8/2P5/8/PP1PPPPP/RNBQ b"] = { "g8f6", "e7e5", "c7c5" },
-    ["rnbqkbnr/pp1ppppp/8/2p5/2P5/8/PP1PPPPP/RNBQ w"] = { "g1f3", "b1c3", "g2g3", "d2d4" },
+    ["rnbqkbnr/pp1ppppp/8/2p5/2P5/8/PP1PPPPP/RNBQ w"] = { "g1f3", "b1c3", "g2g3" },
     ["rnbqkbnr/pppppppp/8/8/8/5N2/PPPPPPPP/RNBQ b"] = { "g8f6", "d7d5", "c7c5" },
-    ["rnbqkbnr/ppp1pppp/8/3p4/8/5N2/PPPPPPPP/RNBQ w"] = { "d2d4", "g2g3", "e2e3", "c2c4" },
-    ["rnbqkbnr/pppp1ppp/8/4p3/2P5/8/PP1PPPPP/RNBQ w"] = { "g1f3", "b1c3", "d2d4" },
-    ["rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w"] = { "e2e4", "d2d4", "g1f3", "c2c4" },
+    ["rnbqkbnr/ppp1pppp/8/3p4/8/5N2/PPPPPPPP/RNBQ w"] = { "d2d4", "g2g3", "c2c4" },
 }
 
 local function bookKey(fen)
     if type(fen) ~= "string" then return nil end
-    local board = string.match(fen, "^([^%s]+)%s+([wb])")
-    if not board then return nil end
-    local side = string.match(fen, "^[^%s]+%s+([wb])")
-    if not side then return nil end
+    local board, side = string.match(fen, "^([^%s]+)%s+([wb])")
+    if not board or not side then return nil end
     return board .. " " .. side
 end
 
@@ -134,16 +92,14 @@ end
 local Config = {
     AutoPlay = false, Depth = 14, MoveDelay = 1.2,
     ThinkTime = 3.5, MultiPV = 4,
-    BookInstant = true,
     AutoRematch = false, AutoStart = false, AutoPlayAgain = false,
-    AutoMatchLoop = false, ForceBotMode = true, LoopDelay = 4,
+    AutoMatchLoop = false, LoopDelay = 4,
     SmartDelay = true, StopAfterLosses = 0, LossCount = 0,
     AutoResign = false, AutoResignThreshold = -12, AutoResignDuration = 6,
     ResignMinMoves = 12,
     RandomDelay = false, SoundOnTurn = false,
     OpeningBook = true, ShowBestArrow = false, ShowSecondArrow = false,
     AntiAFK = true, DebugRematch = true,
-    AntiRepetition = true, EndgameBoost = true,
 }
 
 local Bot = {
@@ -156,10 +112,10 @@ local Bot = {
     gamePhase = "opening", lastFailFen = nil, lastFailTime = 0,
     moveAttempts = {}, lastSendFen = nil, lastSendAt = 0, bookMoveUsed = false,
     sessionRef = nil, sessionStartTime = 0, currentGameMoves = 0,
-    moveHistory = {}, gameHistory = {}, positionCounts = {},
+    moveHistory = {}, gameHistory = {},
     stats = { wins = 0, losses = 0, draws = 0, totalGames = 0, totalMoves = 0, streak = 0, bestStreak = 0 },
     boardCache = nil, boardCacheAt = 0, idleConn = nil,
-    lastQueueAttempt = 0, lastSearchCancel = 0, botFarm = false,
+    lastQueueAttempt = 0, lastModeClick = 0,
 }
 
 local ArrowColors = { best = Color3.fromRGB(50, 205, 50), second = Color3.fromRGB(30, 144, 255) }
@@ -194,18 +150,17 @@ local function saveConfigFile()
     return pcall(function()
         writefile(CONFIG_FILE, HttpService:JSONEncode({
             AutoPlay = Config.AutoPlay, Depth = Config.Depth, MoveDelay = Config.MoveDelay,
-            ThinkTime = Config.ThinkTime, MultiPV = Config.MultiPV, BookInstant = Config.BookInstant,
+            ThinkTime = Config.ThinkTime, MultiPV = Config.MultiPV,
             AutoRematch = Config.AutoRematch, AutoStart = Config.AutoStart,
             AutoPlayAgain = Config.AutoPlayAgain, AutoMatchLoop = Config.AutoMatchLoop,
-            ForceBotMode = Config.ForceBotMode, LoopDelay = Config.LoopDelay,
-            SmartDelay = Config.SmartDelay, StopAfterLosses = Config.StopAfterLosses,
+            LoopDelay = Config.LoopDelay, SmartDelay = Config.SmartDelay,
+            StopAfterLosses = Config.StopAfterLosses,
             AutoResign = Config.AutoResign, AutoResignThreshold = Config.AutoResignThreshold,
             AutoResignDuration = Config.AutoResignDuration, ResignMinMoves = Config.ResignMinMoves,
             RandomDelay = Config.RandomDelay, SoundOnTurn = Config.SoundOnTurn,
             OpeningBook = Config.OpeningBook, ShowBestArrow = Config.ShowBestArrow,
             ShowSecondArrow = Config.ShowSecondArrow, AntiAFK = Config.AntiAFK,
-            DebugRematch = Config.DebugRematch, AntiRepetition = Config.AntiRepetition,
-            EndgameBoost = Config.EndgameBoost,
+            DebugRematch = Config.DebugRematch,
         }))
     end)
 end
@@ -257,6 +212,7 @@ local function wrapOnBoardMove()
 end
 
 local BOARD_CACHE_TTL = 2
+
 local function getBoard(force)
     if not force and Bot.boardCache then
         local valid = false
@@ -295,8 +251,9 @@ local function drawArrow(name, uci, color)
     local board = getBoard()
     if not board then return false end
     if type(uci) ~= "string" or #uci < 4 then return false end
-    local fromIdx = algToIdx(string.sub(uci, 1, 2))
-    local toIdx = algToIdx(string.sub(uci, 3, 4))
+    if not gameEngine or type(gameEngine.algToIndex64) ~= "function" then return false end
+    local fromIdx = gameEngine.algToIndex64(string.sub(uci, 1, 2))
+    local toIdx = gameEngine.algToIndex64(string.sub(uci, 3, 4))
     if type(fromIdx) ~= "number" or type(toIdx) ~= "number" then return false end
     pcall(function()
         board:setTint(name, fromIdx, color, 0.35)
@@ -350,19 +307,8 @@ local function analyzeWithGameEngine(fen, depth, cancelledFn)
         return nil, "Search.new failed"
     end
 
-    local pieces = 0
-    for _ in string.gmatch(fen, "[pnbrqkPNBRQK]") do pieces = pieces + 1 end
     local useDepth = math.clamp(math.floor(depth), 1, 20)
     local useTime = Config.ThinkTime
-    local useMulti = Config.MultiPV
-    if Config.EndgameBoost and pieces <= 10 then
-        useDepth = math.clamp(useDepth + 2, 1, 20)
-        useTime = useTime + 1.0
-        useMulti = math.max(2, useMulti - 1)
-    elseif pieces <= 16 then
-        useTime = useTime + 0.4
-    end
-
     local sClock = App and App.session and App.session.clock
     if type(sClock) == "number" and sClock > 0 and sClock < 25000 then
         useTime = math.min(useTime, math.max(0.3, sClock / 35000))
@@ -374,7 +320,7 @@ local function analyzeWithGameEngine(fen, depth, cancelledFn)
     search.slice = 0.004
     search.sliceStart = os.clock()
     search.cancelled = cancelledFn or function() return false end
-    search.multiPV = useMulti
+    search.multiPV = Config.MultiPV
 
     local scores, completedDepth = nil, 0
     for d = 1, useDepth do
@@ -398,7 +344,7 @@ local function analyzeWithGameEngine(fen, depth, cancelledFn)
 
     local moves = {}
     for i = 1, #scores do
-        if #moves >= useMulti then break end
+        if #moves >= Config.MultiPV then break end
         local uci = position:moveToUci(scores[i].move)
         if type(uci) == "string" and uci ~= "" then
             table.insert(moves, {
@@ -422,14 +368,15 @@ local function analyzeWithGameEngine(fen, depth, cancelledFn)
         pvStr = table.concat(parts, " ")
     end
 
-    return moves, nil, { score = moves[1].score, depth = completedDepth, pv = pvStr, pieces = pieces }
+    return moves, nil, { score = moves[1].score, depth = completedDepth, pv = pvStr }
 end
 
 local function sendMoveWithGameEngine(uci)
     if not App or type(App.onBoardMove) ~= "function" then return false end
+    if not gameEngine or type(gameEngine.algToIndex64) ~= "function" then return false end
     if type(uci) ~= "string" or #uci < 4 then return false end
-    local fromIdx = algToIdx(string.sub(uci, 1, 2))
-    local toIdx = algToIdx(string.sub(uci, 3, 4))
+    local fromIdx = gameEngine.algToIndex64(string.sub(uci, 1, 2))
+    local toIdx = gameEngine.algToIndex64(string.sub(uci, 3, 4))
     local promoType = PROMO_TYPE[string.sub(uci, 5, 5)]
     if type(fromIdx) ~= "number" or type(toIdx) ~= "number" then return false end
     local ok, res = pcall(function()
@@ -529,62 +476,106 @@ local function tryClickRematch()
     return false
 end
 
+local function dumpLobbyButtons()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return end
+    local ui = pg:FindFirstChild("ChessUI")
+    if not ui then return end
+    local list = {}
+    for _, d in ipairs(ui:GetDescendants()) do
+        if d:IsA("GuiButton") and isButtonVisible(d) then
+            local txt = ""
+            local nm = ""
+            pcall(function()
+                txt = d.Text or ""
+                nm = d.Name or ""
+            end)
+            table.insert(list, nm .. "[" .. txt .. "]")
+        end
+    end
+    if #list > 0 then
+        print("[APEX Chess] Lobby buttons: " .. table.concat(list, ", "))
+    end
+end
+
 local function tryClickPlay()
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     if not pg then return false end
-    local btn = findButtonByPath(pg, {"ChessUI", "Root", "Nav", "Dock", "play"})
-    if btn and isButtonVisible(btn) then
-        clickGuiButton(btn)
-        return true
+    local ui = pg:FindFirstChild("ChessUI")
+    if not ui then return false end
+
+    local paths = {
+        {"ChessUI", "Root", "Nav", "Dock", "play"},
+        {"ChessUI", "Root", "Nav", "Dock", "new"},
+        {"ChessUI", "Root", "Nav", "Dock", "Play"},
+        {"ChessUI", "Root", "Nav", "Dock", "New"},
+    }
+    for _, path in ipairs(paths) do
+        local btn = findButtonByPath(pg, path)
+        if btn and isButtonVisible(btn) then
+            if clickGuiButton(btn) then
+                print("[APEX Chess] Play via path: " .. table.concat(path, "."))
+                return true
+            end
+        end
     end
-    for _, d in ipairs(pg:GetDescendants()) do
+
+    for _, d in ipairs(ui:GetDescendants()) do
+        if d:IsA("GuiButton") and isButtonVisible(d) then
+            local txt = ""
+            local nm = ""
+            pcall(function()
+                txt = (d.Text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+                nm = (d.Name or ""):lower()
+            end)
+            if txt == "+ new" or txt == "+new" or txt == "new" or txt == "play" or txt == "start"
+                or txt:find("^%+%s*new") or txt:find("^play") or txt:find("^start") or txt:find("find match")
+                or nm == "play" or nm == "new" or nm == "newbutton" or nm == "playbutton" or nm == "findmatch" then
+                if clickGuiButton(d) then
+                    print("[APEX Chess] Play via text: '" .. txt .. "' name: '" .. nm .. "'")
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function tryClickModeButton()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return false end
+    local ui = pg:FindFirstChild("ChessUI")
+    if not ui then return false end
+
+    local botKeywords = {"bot", "computer", "practice", "offline", "ai", "2200", "challenge"}
+    for _, kw in ipairs(botKeywords) do
+        for _, d in ipairs(ui:GetDescendants()) do
+            if d:IsA("GuiButton") and isButtonVisible(d) then
+                local txt = ""
+                local nm = ""
+                pcall(function()
+                    txt = (d.Text or ""):lower()
+                    nm = (d.Name or ""):lower()
+                end)
+                if txt:find(kw, 1, true) or nm:find(kw, 1, true) then
+                    if clickGuiButton(d) then
+                        print("[APEX Chess] Mode clicked: '" .. txt .. "' (" .. kw .. ")")
+                        return true
+                    end
+                end
+            end
+        end
+    end
+
+    for _, d in ipairs(ui:GetDescendants()) do
         if d:IsA("GuiButton") and isButtonVisible(d) then
             local txt = ""
             pcall(function() txt = (d.Text or ""):lower() end)
-            if txt == "play" or txt == "new game" or txt:find("play") then
-                if clickGuiButton(d) then return true end
-            end
-        end
-    end
-    return false
-end
-
-local function tryClickBot2200()
-    local pg = LocalPlayer:FindFirstChild("PlayerGui")
-    if not pg then return false end
-    for _, d in ipairs(pg:GetDescendants()) do
-        if d:IsA("GuiButton") and isButtonVisible(d) then
-            local txt = ""
-            local nm = ""
-            pcall(function()
-                txt = (d.Text or ""):lower()
-                nm = (d.Name or ""):lower()
-            end)
-            if txt:find("2200") or nm:find("2200") or txt:find("bot") or txt:find("computer") or txt:find("practice") or nm:find("bot") then
-                if clickGuiButton(d) then return true end
-            end
-        end
-    end
-    return false
-end
-
-local function tryCancelSearch()
-    local pg = LocalPlayer:FindFirstChild("PlayerGui")
-    if not pg then return false end
-    if App and type(App.cancelSearch) == "function" then
-        pcall(function() App.cancelSearch() end)
-        return true
-    end
-    for _, d in ipairs(pg:GetDescendants()) do
-        if d:IsA("GuiButton") and isButtonVisible(d) then
-            local txt = ""
-            local nm = ""
-            pcall(function()
-                txt = (d.Text or ""):lower()
-                nm = (d.Name or ""):lower()
-            end)
-            if txt:find("cancel") or txt:find("stop") or nm == "cancel" or nm == "x" or nm == "close" then
-                if clickGuiButton(d) then return true end
+            if txt:find("online") or txt:find("matchmaking") or txt:find("public") or txt:find("ranked") then
+                if clickGuiButton(d) then
+                    print("[APEX Chess] Mode clicked: '" .. txt .. "' (online)")
+                    return true
+                end
             end
         end
     end
@@ -616,7 +607,26 @@ local function isSearchingState()
         if d:IsA("TextLabel") and d.Visible then
             local txt = ""
             pcall(function() txt = (d.Text or ""):lower() end)
-            if txt:find("searching") or txt:find("waiting for") then return true end
+            if txt:find("searching") or txt:find("waiting for") or txt:find("finding") then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function isInMenuState()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return false end
+    local ui = pg:FindFirstChild("ChessUI")
+    if not ui then return false end
+    for _, d in ipairs(ui:GetDescendants()) do
+        if d:IsA("GuiButton") and isButtonVisible(d) then
+            local txt = ""
+            pcall(function() txt = (d.Text or ""):lower() end)
+            if txt:find("bot") or txt:find("online") or txt:find("practice") or txt:find("2200") then
+                return true
+            end
         end
     end
     return false
@@ -787,7 +797,7 @@ loadConfigFile()
 
 local Window = Airflow:CreateWindow({
     Name = "APEX CHESS",
-    LoadingSubtitle = "RoChess v10 Legendary",
+    LoadingSubtitle = "RoChess v11",
     Icon = "crown",
     ToggleUIKeybind = "RightShift",
     ConfigurationSaving = { Enabled = false },
@@ -796,8 +806,7 @@ local Window = Airflow:CreateWindow({
 
 local PlayTab = Window:CreateTab({ Name = "Play", Icon = "play", Desc = "Auto play and actions" })
 local EngineTab = Window:CreateTab({ Name = "Engine", Icon = "brain", Desc = "Search and analysis" })
-local BotFarmTab = Window:CreateTab({ Name = "2200 Farm", Icon = "trophy", Desc = "Beat 2200 ELO bot loop" })
-local StatsTab = Window:CreateTab({ Name = "Stats", Icon = "bar-chart", Desc = "Session stats" })
+local StatsTab = Window:CreateTab({ Name = "Stats", Icon = "activity", Desc = "Session stats" })
 local ScannerTab = Window:CreateTab({ Name = "Scanner", Icon = "search", Desc = "Remote spy" })
 local ConfigTab = Window:CreateTab({ Name = "Config", Icon = "save", Desc = "Save and load" })
 
@@ -810,7 +819,7 @@ end
 
 local AutoPlayAgainToggle = AutoBox:CreateToggle({
     Name = "AUTO PLAY AGAIN",
-    Desc = "One toggle: Auto Play + Auto Rematch + Auto Start",
+    Desc = "Auto Play + Auto Rematch + Auto Start",
     Flag = "ChessAutoPlayAgain",
     CurrentValue = Config.AutoPlayAgain,
     Callback = function(on)
@@ -826,14 +835,14 @@ local AutoPlayAgainToggle = AutoBox:CreateToggle({
             Bot.lastFailFen = nil
             Bot.best = nil
             if IS_MOBILE then pcall(function() UserInputService.MouseIconEnabled = false end) end
-            Window:Notify({ Title = "Auto Play Again", Text = "All enabled", Type = "Success" })
+            Window:Notify({ Title = "Auto Play Again", Text = "Enabled", Type = "Success" })
         end
     end,
 })
 
 AutoBox:CreateToggle({
     Name = "Auto Match Loop",
-    Desc = "Queue next game automatically",
+    Desc = "From lobby, click New/Play every LoopDelay",
     Flag = "ChessAutoMatchLoop",
     CurrentValue = Config.AutoMatchLoop,
     Callback = function(on)
@@ -925,17 +934,10 @@ AutoBox:CreateSlider({
 })
 AutoBox:CreateToggle({
     Name = "Opening Book",
-    Desc = "Use opening moves at start",
+    Desc = "Use book moves at start",
     Flag = "ChessBook",
     CurrentValue = Config.OpeningBook,
     Callback = function(on) Config.OpeningBook = on end,
-})
-AutoBox:CreateToggle({
-    Name = "Instant Book Move",
-    Desc = "Play book move immediately",
-    Flag = "ChessBookInstant",
-    CurrentValue = Config.BookInstant,
-    Callback = function(on) Config.BookInstant = on end,
 })
 AutoBox:CreateToggle({
     Name = "Anti-AFK",
@@ -948,8 +950,8 @@ AutoBox:CreateToggle({
     end,
 })
 AutoBox:CreateToggle({
-    Name = "Debug Rematch",
-    Desc = "Print visible buttons on fail",
+    Name = "Debug Buttons",
+    Desc = "Print buttons when clicking",
     Flag = "ChessDebugRematch",
     CurrentValue = Config.DebugRematch,
     Callback = function(on) Config.DebugRematch = on end,
@@ -1014,7 +1016,6 @@ ActionsBox:CreateButton({
 })
 ActionsBox:CreateButton({
     Name = "Force Retry Move",
-    Desc = "Clear failed move attempts",
     Callback = function()
         Bot.moveAttempts = {}
         Bot.lastFailFen = nil
@@ -1032,6 +1033,28 @@ ActionsBox:CreateButton({
         else
             Window:Notify({ Title = "Rematch", Text = "Not found", Type = "Warning" })
         end
+    end,
+})
+ActionsBox:CreateButton({
+    Name = "Find Match Now",
+    Desc = "Click New/Play button in lobby",
+    Callback = function()
+        dumpLobbyButtons()
+        if tryClickPlay() then
+            Window:Notify({ Title = "Find Match", Text = "Clicked", Type = "Success" })
+        elseif tryClickModeButton() then
+            Window:Notify({ Title = "Find Match", Text = "Mode clicked", Type = "Success" })
+        else
+            Window:Notify({ Title = "Find Match", Text = "No button found", Type = "Warning" })
+        end
+    end,
+})
+ActionsBox:CreateButton({
+    Name = "List Lobby Buttons",
+    Desc = "Debug: print all visible buttons",
+    Callback = function()
+        dumpLobbyButtons()
+        Window:Notify({ Title = "Debug", Text = "Check console (F9)", Type = "Info" })
     end,
 })
 ActionsBox:CreateButton({
@@ -1099,20 +1122,6 @@ SearchBox:CreateSlider({
     CurrentValue = Config.MultiPV,
     Flag = "ChessMultiPV",
     Callback = function(v) Config.MultiPV = v end,
-})
-SearchBox:CreateToggle({
-    Name = "Endgame Boost",
-    Desc = "Deep search under 10 pieces",
-    Flag = "ChessEndgame",
-    CurrentValue = Config.EndgameBoost,
-    Callback = function(on) Config.EndgameBoost = on end,
-})
-SearchBox:CreateToggle({
-    Name = "Anti Repetition",
-    Desc = "Avoid loops when not winning",
-    Flag = "ChessAntiRep",
-    CurrentValue = Config.AntiRepetition,
-    Callback = function(on) Config.AntiRepetition = on end,
 })
 SearchBox:CreateSlider({
     Name = "Move Delay",
@@ -1186,6 +1195,18 @@ EngineTab:CreateLabel({
     end,
 })
 EngineTab:CreateLabel({
+    Text = "State",
+    UpdateRate = 1,
+    Update = function()
+        local parts = {}
+        if isSearchingState() then table.insert(parts, "searching") end
+        if isInMenuState() then table.insert(parts, "menu") end
+        if App and App.session then table.insert(parts, "inGame") end
+        if #parts == 0 then table.insert(parts, "lobby") end
+        return table.concat(parts, "/")
+    end,
+})
+EngineTab:CreateLabel({
     Text = "Eval",
     UpdateRate = 1,
     Update = function()
@@ -1202,129 +1223,15 @@ EngineTab:CreateLabel({
     end,
 })
 
-local FarmBox = BotFarmTab:AddLeftGroupbox({ Name = "2200 ELO Farm", Icon = "trophy" })
-local FarmInfo = BotFarmTab:AddRightGroupbox({ Name = "Farm Info", Icon = "info" })
-
-FarmBox:CreateButton({
-    Name = "START 2200 BOT FARM",
-    Desc = "Auto play, rematch, bot mode, beat 2200",
-    Callback = function()
-        Bot.botFarm = true
-        Config.ForceBotMode = true
-        Config.AutoPlay = true
-        Config.AutoRematch = true
-        Config.AutoStart = true
-        Config.AutoPlayAgain = true
-        Config.AutoMatchLoop = true
-        Config.OpeningBook = true
-        Config.BookInstant = true
-        Config.Depth = 14
-        Config.ThinkTime = 3.5
-        Config.MultiPV = 4
-        Config.EndgameBoost = true
-        Config.AntiRepetition = true
-        Config.LossCount = 0
-        trySetToggle(AutoPlayAgainToggle, true)
-        trySetToggle(AutoPlayToggle, true)
-        trySetToggle(AutoRematchToggle, true)
-        trySetToggle(AutoStartToggle, true)
-        if IS_MOBILE then pcall(function() UserInputService.MouseIconEnabled = false end) end
-        Window:Notify({ Title = "2200 Farm", Text = "Legendary mode ON", Type = "Success" })
-    end,
-})
-
-FarmBox:CreateButton({
-    Name = "STOP 2200 FARM",
-    Callback = function()
-        Bot.botFarm = false
-        Config.AutoPlay = false
-        Config.AutoMatchLoop = false
-        Config.AutoPlayAgain = false
-        Config.AutoStart = false
-        Config.AutoRematch = false
-        trySetToggle(AutoPlayAgainToggle, false)
-        trySetToggle(AutoPlayToggle, false)
-        trySetToggle(AutoRematchToggle, false)
-        trySetToggle(AutoStartToggle, false)
-        if IS_MOBILE then pcall(function() UserInputService.MouseIconEnabled = true end) end
-        Window:Notify({ Title = "2200 Farm", Text = "Stopped", Type = "Info" })
-    end,
-})
-
-FarmBox:CreateButton({
-    Name = "Force 2200 Bot Button",
-    Callback = function()
-        if tryClickBot2200() then
-            Window:Notify({ Title = "2200 Bot", Text = "Clicked Bot", Type = "Success" })
-        else
-            Window:Notify({ Title = "2200 Bot", Text = "Not found", Type = "Warning" })
-        end
-    end,
-})
-
-FarmBox:CreateButton({
-    Name = "Cancel Search / Queue",
-    Callback = function()
-        if tryCancelSearch() then
-            Window:Notify({ Title = "Search", Text = "Canceled", Type = "Info" })
-        elseif App and type(App.newGame) == "function" then
-            pcall(function() App.newGame() end)
-            Window:Notify({ Title = "Search", Text = "New game", Type = "Info" })
-        else
-            Window:Notify({ Title = "Search", Text = "No cancel btn", Type = "Warning" })
-        end
-    end,
-})
-
-FarmBox:CreateButton({
-    Name = "Reset Loss Counter",
-    Callback = function()
-        Config.LossCount = 0
-        Window:Notify({ Title = "Farm", Text = "Loss count reset", Type = "Success" })
-    end,
-})
-
-FarmInfo:CreateLabel({
-    Text = "Farm Status",
-    UpdateRate = 1,
-    Update = function()
-        return string.format("Farm:%s | Searching:%s | LossStreak:%d/%d",
-            Bot.botFarm and "ON" or "off",
-            isSearchingState() and "YES" or "no",
-            Config.LossCount,
-            Config.StopAfterLosses)
-    end,
-})
-FarmInfo:CreateLabel({
-    Text = "Bot Profile",
-    UpdateRate = 1,
-    Update = function()
-        local s = App and App.session
-        local kind = s and s.kind or "-"
-        local clock = s and s.clock and math.floor(s.clock / 1000) .. "s" or "-"
-        local turn = s and s:isMyTurn() and "ME" or "op"
-        return string.format("kind:%s | clock:%s | turn:%s", kind, clock, turn)
-    end,
-})
-FarmInfo:CreateLabel({
-    Text = "Settings",
-    UpdateRate = 1,
-    Update = function()
-        return string.format("d%d | t%.1fs | multi%d | book:%s",
-            Config.Depth, Config.ThinkTime, Config.MultiPV, Config.OpeningBook and "Y" or "n")
-    end,
-})
-
-local StatsBox = StatsTab:AddLeftGroupbox({ Name = "Session Stats", Icon = "trophy" })
+local StatsBox = StatsTab:AddLeftGroupbox({ Name = "Session Stats", Icon = "award" })
 local ManualBox = StatsTab:AddRightGroupbox({ Name = "Manual Override", Icon = "edit" })
 
-local function addStat(parent, title, icon, updateFn)
+local function addStat(parent, title, updateFn)
     if type(parent.CreateParagraph) == "function" then
         local ok, r = pcall(function()
             return parent:CreateParagraph({
                 Title = title,
                 Content = "0",
-                Icon = icon,
                 UpdateRate = 1,
                 Update = updateFn,
             })
@@ -1344,24 +1251,24 @@ local function addStat(parent, title, icon, updateFn)
     return nil
 end
 
-addStat(StatsBox, "Wins", "trophy", function() return tostring(Bot.stats.wins) end)
-addStat(StatsBox, "Losses", "x-circle", function() return tostring(Bot.stats.losses) end)
-addStat(StatsBox, "Draws", "minus-circle", function() return tostring(Bot.stats.draws) end)
-addStat(StatsBox, "Total", "target", function() return tostring(Bot.stats.totalGames) end)
-addStat(StatsBox, "Win Rate", "trending-up", function()
+addStat(StatsBox, "Wins", function() return tostring(Bot.stats.wins) end)
+addStat(StatsBox, "Losses", function() return tostring(Bot.stats.losses) end)
+addStat(StatsBox, "Draws", function() return tostring(Bot.stats.draws) end)
+addStat(StatsBox, "Total", function() return tostring(Bot.stats.totalGames) end)
+addStat(StatsBox, "Win Rate", function()
     local wr = Bot.stats.totalGames > 0 and math.floor((Bot.stats.wins / Bot.stats.totalGames) * 100) or 0
     return wr .. "%"
 end)
-addStat(StatsBox, "Streak", "flame", function()
+addStat(StatsBox, "Streak", function()
     return Bot.stats.streak .. " / " .. Bot.stats.bestStreak
 end)
-addStat(StatsBox, "Moves", "move", function() return tostring(Bot.stats.totalMoves) end)
-addStat(StatsBox, "Last", "clock", function()
+addStat(StatsBox, "Moves", function() return tostring(Bot.stats.totalMoves) end)
+addStat(StatsBox, "Last", function()
     return Bot.lastResult and Bot.lastResult:upper() or "-"
 end)
 
 StatsBox:CreateLabel({
-    Text = "Recent Games",
+    Text = "Recent",
     UpdateRate = 2,
     Update = function()
         if #Bot.gameHistory == 0 then return "No games yet" end
@@ -1524,7 +1431,7 @@ InfoBox:CreateLabel({
     Text = "Info",
     UpdateRate = 2,
     Update = function()
-        return "v10 Legendary | " .. STATS_FILE .. " | " .. CONFIG_FILE
+        return "v11 | " .. STATS_FILE .. " | " .. CONFIG_FILE
     end,
 })
 
@@ -1535,7 +1442,6 @@ local function resetGameState()
     Bot.best = nil
     Bot.secondBest = nil
     Bot.moveHistory = {}
-    Bot.positionCounts = {}
     Bot.lastTurnNotified = nil
     Bot.bookMoveUsed = false
     Bot.sessionStartTime = os.clock()
@@ -1548,23 +1454,6 @@ local function resetGameState()
     Bot.lastSendFen = nil
     Bot.lastSendAt = 0
     clearAllArrows()
-end
-
-local function pickBestMove(moves, fen, myColor, currentEval)
-    if not moves or #moves == 0 then return nil end
-    if not Config.AntiRepetition then return moves[1] end
-    local bestScore = moves[1].score or 0
-    if bestScore < 50 then
-        for i = 2, #moves do
-            local m = moves[i]
-            local key = fen .. "|" .. m.uci
-            local cnt = Bot.positionCounts[key] or 0
-            if cnt < 2 and math.abs((m.score or 0) - bestScore) <= 25 then
-                return m
-            end
-        end
-    end
-    return moves[1]
 end
 
 local function tickLive(s)
@@ -1591,8 +1480,7 @@ local function tickLive(s)
                     Type = result == "win" and "Success" or "Info",
                 })
             end
-            if Config.StopAfterLosses > 0 and Config.LossCount >= Config.StopAfterLosses and Bot.botFarm then
-                Bot.botFarm = false
+            if Config.StopAfterLosses > 0 and Config.LossCount >= Config.StopAfterLosses then
                 Config.AutoPlay = false
                 Config.AutoRematch = false
                 Config.AutoStart = false
@@ -1624,7 +1512,6 @@ local function tickLive(s)
         Bot.resignTimerStart = nil
         Bot.currentGameMoves = 0
         Bot.moveAttempts = {}
-        Bot.positionCounts = {}
         Bot.lastSendFen = nil
         Bot.lastSendAt = 0
     end
@@ -1687,10 +1574,8 @@ local function tickLive(s)
                 if bookMoves and #bookMoves > 0 then
                     local chosen = bookMoves[math.random(1, #bookMoves)]
                     Bot.lastInfo = "book:" .. chosen
-                    local d = Config.BookInstant and 0.15 or getSmartDelay(s)
-                    if Config.RandomDelay and not Config.BookInstant then
-                        d = d * (0.7 + math.random() * 0.6)
-                    end
+                    local d = getSmartDelay(s)
+                    if Config.RandomDelay then d = d * (0.7 + math.random() * 0.6) end
                     if d > 0 then
                         local t0 = os.clock()
                         while os.clock() - t0 < d do
@@ -1730,8 +1615,7 @@ local function tickLive(s)
                 return
             end
 
-            local chosen = pickBestMove(moves, fen, s.myColor, 0)
-            local best = chosen or moves[1]
+            local best = moves[1]
             Bot.best = { fen = fen, uci = best.uci, score = best.score }
             Bot.secondBest = moves[2] and { fen = fen, uci = moves[2].uci } or nil
             Bot.evalScore = best.score or 0
@@ -1739,7 +1623,8 @@ local function tickLive(s)
             Bot.evalPV = info and info.pv or ""
             Bot.lastFailFen = nil
 
-            local pieces = info and info.pieces or 32
+            local pieces = 0
+            for _ in string.gmatch(fen, "[pnbrqkPNBRQK]") do pieces = pieces + 1 end
             if pieces > 24 then
                 Bot.gamePhase = "opening"
             elseif pieces > 12 then
@@ -1813,8 +1698,6 @@ local function tickLive(s)
             Bot.awaitingSince = os.clock()
             Bot.stats.totalMoves = Bot.stats.totalMoves + 1
             Bot.currentGameMoves = Bot.currentGameMoves + 1
-            local key = fen .. "|" .. Bot.best.uci
-            Bot.positionCounts[key] = (Bot.positionCounts[key] or 0) + 1
         else
             Bot.lastInfo = "send failed"
             Bot.lastAttempt = os.clock() + 3
@@ -1823,42 +1706,41 @@ local function tickLive(s)
 end
 
 local function handleLobby()
-    local searching = isSearchingState()
-    if searching then
-        if Bot.botFarm or Config.ForceBotMode then
-            if os.clock() - Bot.lastSearchCancel > 3 then
-                Bot.lastSearchCancel = os.clock()
-                if tryCancelSearch() then
-                    Bot.lastInfo = "canceled search"
-                elseif tryClickBot2200() then
-                    Bot.lastInfo = "clicked 2200 bot"
-                elseif App and type(App.newGame) == "function" then
-                    pcall(function() App.newGame() end)
-                    Bot.lastInfo = "newGame"
-                end
+    if isSearchingState() then
+        Bot.lastInfo = "searching..."
+        return
+    end
+
+    if isInMenuState() then
+        if os.clock() - Bot.lastModeClick > Config.LoopDelay then
+            Bot.lastModeClick = os.clock()
+            if tryClickModeButton() then
+                Bot.lastInfo = "clicked mode"
+            elseif Config.DebugRematch then
+                dumpLobbyButtons()
             end
-        elseif Config.AutoStart and os.clock() - Bot.lastAutoStartAt > 4 then
-            Bot.lastAutoStartAt = os.clock()
-            tryClickPlay()
         end
         return
     end
 
-    if Bot.botFarm or Config.AutoMatchLoop then
+    if Config.AutoMatchLoop or Config.AutoPlayAgain or Config.AutoStart then
         if os.clock() - Bot.lastQueueAttempt > Config.LoopDelay then
             Bot.lastQueueAttempt = os.clock()
-            if Config.ForceBotMode and tryClickBot2200() then
-                Bot.lastInfo = "started 2200 bot"
-            elseif App and type(App.newGame) == "function" then
-                pcall(function() App.newGame() end)
-                Bot.lastInfo = "queued newGame"
-            elseif tryClickPlay() then
+            if tryClickPlay() then
                 Bot.lastInfo = "clicked play"
+                if Config.DebugRematch then
+                    task.delay(0.6, function()
+                        if isInMenuState() then
+                            print("[APEX Chess] Menu opened after Play")
+                        elseif isSearchingState() then
+                            print("[APEX Chess] Searching started after Play")
+                        end
+                    end)
+                end
+            elseif Config.DebugRematch then
+                dumpLobbyButtons()
             end
         end
-    elseif Config.AutoStart and os.clock() - Bot.lastAutoStartAt > 4 then
-        Bot.lastAutoStartAt = os.clock()
-        tryClickPlay()
     end
 end
 
@@ -1909,4 +1791,4 @@ _G.ApexChessCleanup = function()
     _G.ApexChessCleanup = nil
 end
 
-print("[APEX CHESS] v10 Legendary loaded")
+print("[APEX CHESS] v11 loaded")

@@ -40,6 +40,15 @@ local function getHRP() local c = getChar() return c and c:FindFirstChild("Human
 local function getHum() local c = getChar() return c and c:FindFirstChildOfClass("Humanoid") end
 local function isTyping() return UIS:GetFocusedTextBox() ~= nil end
 
+local KillTools = {"Couch", "Bus", "Ball", "Chair", "Bench"}
+local ToolOffsets = {
+    Couch = -3.5,
+    Bus = -3.5,
+    Ball = -2.5,
+    Chair = -3.5,
+    Bench = -3.5,
+}
+
 local S = {
     speed = false, spd = 16,
     jump = false, jmp = 50,
@@ -69,7 +78,8 @@ local S = {
     espCache = {}, espT = 0,
     lastSafeFramePos = nil, lastSafeFrameTime = nil,
     killLog = {}, lastLog = "",
-    killMethod = "Self Couch + TP + Void",
+    killMethod = "Smart TP Void",
+    killTool = "Couch",
     zeroPos = CFrame.new(0, 0, 0),
     voidPos = CFrame.new(505, -75, 143),
     selectedHouse = "1",
@@ -153,7 +163,37 @@ local function waitForTool(name, timeout)
     return nil
 end
 
-local function giveSelfTool(name)
+local function hasTool(name)
+    local bp = LP:FindFirstChild("Backpack")
+    local c = getChar()
+    return (bp and bp:FindFirstChild(name)) or (c and c:FindFirstChild(name))
+end
+
+local function equipTool(name)
+    local c = getChar()
+    if not c then return false end
+    local lHum = c:FindFirstChildOfClass("Humanoid")
+    if not lHum then return false end
+    if c:FindFirstChild(name) then return true end
+    local bp = LP:FindFirstChild("Backpack")
+    local t = bp and bp:FindFirstChild(name)
+    if t then
+        pcall(function() lHum:EquipTool(t) end)
+        task.wait(0.1)
+        local c2 = getChar()
+        return c2 and c2:FindFirstChild(name) ~= nil
+    end
+    return false
+end
+
+local function findAnyKillTool()
+    for _, name in ipairs(KillTools) do
+        if hasTool(name) then return name end
+    end
+    return nil
+end
+
+local function giveSelfTool(name, silent)
     local r = getToolRemote()
     if not r then return false, "1Too1l missing" end
     local ok, err = pcall(function() r:InvokeServer("PickingTools", name) end)
@@ -161,7 +201,32 @@ local function giveSelfTool(name)
     task.wait(0.15)
     local tool = waitForTool(name, 1.2)
     if tool then return true, nil end
-    return false, name .. " never appeared in backpack"
+    return false, name .. " never appeared"
+end
+
+local function ensureKillTool(preferName)
+    preferName = preferName or "Couch"
+    local existing = findAnyKillTool()
+    if existing then
+        equipTool(existing)
+        return existing, "existing"
+    end
+    local ok = giveSelfTool(preferName)
+    if ok and hasTool(preferName) then
+        equipTool(preferName)
+        return preferName, "fetched"
+    end
+    for _, name in ipairs(KillTools) do
+        if name ~= preferName then
+            local ok2 = giveSelfTool(name)
+            if ok2 and hasTool(name) then
+                equipTool(name)
+                return name, "fallback"
+            end
+            task.wait(0.1)
+        end
+    end
+    return nil, "failed"
 end
 
 local function removeAllTools()
@@ -291,21 +356,22 @@ local function copyFullAvatar(target)
 end
 
 local function logKill(msg)
-    S.lastLog = tostring(msg)
-    table.insert(S.killLog, 1, string.format("[%s] %s", os.date("%H:%M:%S"), msg))
-    if #S.killLog > 12 then table.remove(S.killLog) end
-    print("[APEX] " .. msg)
-    notify({ Title = "Kill Log", Content = tostring(msg), Type = "info", Duration = 4 })
+    local s = tostring(msg)
+    S.lastLog = s
+    table.insert(S.killLog, 1, string.format("[%s] %s", os.date("%H:%M:%S"), s))
+    if #S.killLog > 20 then table.remove(S.killLog) end
+    print("[APEX] " .. s)
 end
 
-local function killGiveCouch(target)
-    if not target or not target.Character then logKill("M1: invalid target") return false end
+local function killGiveToTarget(target)
+    if not target or not target.Character then logKill("G1: invalid target") return false end
     local tHRP = target.Character:FindFirstChild("HumanoidRootPart")
     local tHum = target.Character:FindFirstChildOfClass("Humanoid")
-    if not tHRP or not tHum then logKill("M1: target no parts") return false end
+    if not tHRP or not tHum then logKill("G1: target no parts") return false end
     local trig = getPlayerTrigRemote()
-    if not trig then logKill("M1: PlayerTrigEvent missing") return false end
-    pcall(function() trig:FireServer("ToolGiveToServer", target, "Couch") end)
+    if not trig then logKill("G1: PlayerTrigEvent missing") return false end
+    local toolName = S.killTool or "Couch"
+    pcall(function() trig:FireServer("ToolGiveToServer", target, toolName) end)
     task.wait(0.6)
     local startHP = tHum.Health
     local endTime = tick() + 8
@@ -315,59 +381,58 @@ local function killGiveCouch(target)
     end
     while tick() < endTime do
         if not tHRP.Parent or tHum.Health <= 0 then
-            logKill(string.format("M1 %s: %.0f->%.0f OK", target.Name, startHP, tHum.Health))
+            logKill(string.format("G1 %s (%s): %.0f->%.0f OK", target.Name, toolName, startHP, tHum.Health))
             return true
         end
         if cd then pcall(function() fireclickdetector(cd, 1, 1, tHRP.Position) end) end
         task.wait(0.15)
     end
-    logKill("M1 timeout")
+    logKill("G1 timeout")
     return false
 end
 
-local function killSelfCouchVoid(target, interval)
-    if not target or not target.Character then logKill("M2: invalid target") return false end
+local function killSmart(target, interval)
+    if not target or not target.Character then logKill("K: invalid target") return false end
     local tHRP = target.Character:FindFirstChild("HumanoidRootPart")
     local tHum = target.Character:FindFirstChildOfClass("Humanoid")
-    if not tHRP or not tHum then logKill("M2: target no parts") return false end
+    if not tHRP or not tHum then logKill("K: target no parts") return false end
     local lc = getChar()
     local lHRP = lc and lc:FindFirstChild("HumanoidRootPart")
     local lHum = lc and lc:FindFirstChildOfClass("Humanoid")
-    if not lHRP or not lHum then logKill("M2: local parts missing") return false end
+    if not lHRP or not lHum then logKill("K: local parts missing") return false end
 
-    local ok, err = giveSelfTool("Couch")
-    if not ok then logKill("M2: PickingTools failed - " .. tostring(err)) return false end
-    local couch = waitForTool("Couch", 1.0)
-    if couch then
-        pcall(function() lHum:EquipTool(couch) end)
-    else
-        logKill("M2: Couch not found after spawn") return false
+    local safeCF = lHRP.CFrame
+    local toolName, source = ensureKillTool(S.killTool or "Couch")
+    if not toolName then
+        logKill("K: no kill tool available")
+        return false
     end
-    task.wait(0.25)
+    logKill(string.format("K: using %s (%s)", toolName, source))
+    task.wait(0.2)
 
+    local offsetY = S.couchOffset
+    local offCF = CFrame.new(0, offsetY, 0)
     local startHP = tHum.Health
-    local endTime = tick() + 8
+    local endTime = tick() + 10
     local sitDetected = false
     local reequipCD = 0
-    local offCF = CFrame.new(0, S.couchOffset, 0)
-    local safeCF = lHRP.CFrame
 
     while tick() < endTime do
         if not tHRP.Parent or tHum.Health <= 0 then
-            logKill(string.format("M2 %s: %.0f->%.0f (died during TP)", target.Name, startHP, tHum.Health))
+            logKill(string.format("K %s: %.0f->%.0f OK (died during TP)", target.Name, startHP, tHum.Health))
+            if lHRP and lHRP.Parent then pcall(function() lHRP.CFrame = safeCF end) end
             return true
         end
         if lHum.Sit then pcall(function() lHum.Sit = false end) end
         if tick() - reequipCD > 0.5 then
             local cur = getChar()
-            if cur and not cur:FindFirstChild("Couch") then
+            if cur and not cur:FindFirstChild(toolName) then
                 local bp = LP:FindFirstChild("Backpack")
-                local bpc = bp and bp:FindFirstChild("Couch")
-                if bpc then pcall(function() lHum:EquipTool(bpc) end) end
+                local bpt = bp and bp:FindFirstChild(toolName)
+                if bpt then pcall(function() lHum:EquipTool(bpt) end) end
             end
             reequipCD = tick()
         end
-        if lHRP.Parent then safeCF = lHRP.CFrame end
         pcall(function() lHRP.CFrame = tHRP.CFrame * offCF end)
         task.wait(interval or 0.03)
         if tHum.SeatPart then
@@ -377,43 +442,66 @@ local function killSelfCouchVoid(target, interval)
     end
 
     if not sitDetected then
-        logKill("M2: target never sat (timeout)")
+        logKill("K: target never sat (timeout)")
+        if lHRP and lHRP.Parent then pcall(function() lHRP.CFrame = safeCF end) end
         return false
     end
 
     task.wait(0.08)
-    pcall(function() lHRP.CFrame = S.zeroPos end)
+    pcall(function() tHRP.CFrame = S.zeroPos end)
     task.wait(0.06)
-    pcall(function() lHRP.CFrame = S.voidPos end)
+    pcall(function() tHRP.CFrame = S.voidPos end)
     task.wait(0.1)
-    pcall(function()
-        if tHum then tHum.Sit = false end
-    end)
-    pcall(function()
-        if lHum and lHum.UnequipTools then lHum:UnequipTools() end
-    end)
-    pcall(function()
-        local cur = getChar()
-        if cur then
-            local cc = cur:FindFirstChild("Couch")
-            if cc then cc:Destroy() end
-        end
-        local bp = LP:FindFirstChild("Backpack")
-        if bp then
-            local bpc = bp:FindFirstChild("Couch")
-            if bpc then bpc:Destroy() end
-        end
-        if couch and couch.Parent then couch:Destroy() end
-    end)
+    pcall(function() if tHum then tHum.Sit = false end end)
     task.wait(0.05)
-    pcall(function() lHRP.CFrame = safeCF end)
+    if lHRP and lHRP.Parent then pcall(function() lHRP.CFrame = safeCF end) end
     task.wait(0.6)
-    pcall(function() lHRP.CFrame = safeCF end)
+    if lHRP and lHRP.Parent then pcall(function() lHRP.CFrame = safeCF end) end
+
     if not tHRP.Parent or tHum.Health <= 0 then
-        logKill(string.format("M2 %s: %.0f->%.0f OK", target.Name, startHP, tHum.Health))
+        logKill(string.format("K %s (%s): %.0f->%.0f OK", target.Name, toolName, startHP, tHum.Health))
         return true
     end
-    logKill(string.format("M2 %s: still alive (%.0f HP)", target.Name, tHum.Health))
+    logKill(string.format("K %s: still alive (%.0f HP)", target.Name, tHum.Health))
+    return false
+end
+
+local function bringSmart(target)
+    if not target or not target.Character then logKill("BR: invalid target") return false end
+    local tHRP = target.Character:FindFirstChild("HumanoidRootPart")
+    local tHum = target.Character:FindFirstChildOfClass("Humanoid")
+    if not tHRP or not tHum then logKill("BR: target no parts") return false end
+    local lHRP = getHRP()
+    if not lHRP then logKill("BR: local missing") return false end
+    local myCF = lHRP.CFrame
+    local toolName, source = ensureKillTool(S.killTool or "Couch")
+    if not toolName then
+        logKill("BR: no tool available")
+        return false
+    end
+    logKill(string.format("BR: using %s (%s)", toolName, source))
+    task.wait(0.2)
+    local offCF = CFrame.new(0, S.couchOffset, 0)
+    local endTime = tick() + 8
+    local sat = false
+    while tick() < endTime do
+        if tHum.Sit then sat = true break end
+        if not tHRP.Parent then break end
+        pcall(function() lHRP.CFrame = tHRP.CFrame * offCF end)
+        task.wait(0.05)
+    end
+    if sat then
+        pcall(function() lHRP.CFrame = myCF end)
+        task.wait(0.15)
+        pcall(function() tHum.Sit = false end)
+        pcall(function() tHum:ChangeState(Enum.HumanoidStateType.Jumping) end)
+        pcall(function()
+            if tHRP and tHRP.Parent then tHRP.CFrame = myCF * CFrame.new(0, 0, 4) end
+        end)
+        logKill("BR: " .. target.Name .. " brought")
+        return true
+    end
+    logKill("BR: did not sit")
     return false
 end
 
@@ -571,10 +659,12 @@ pcall(function() if type(Airflow.PreloadIcons) == "function" then Airflow:Preloa
 
 local Window = Airflow:CreateWindow({
     Name = "APEX HUB",
-    LoadingSubtitle = "v8.2 - " .. LP.Name,
+    LoadingSubtitle = "v8.3 - " .. LP.Name,
     ToggleKey = Enum.KeyCode.RightShift,
     Icon = "crown",
-    Size = UDim2.fromOffset(700, 540),
+    Size = UDim2.fromOffset(860, 640),
+    Width = 860,
+    Height = 640,
 })
 
 local PlayerTab, TeleportTab, VisualsTab, TrollTab, KillTab, AvatarTab, HouseTab, MusicTab, ProtectionTab, MiscTab
@@ -1054,10 +1144,21 @@ local okUI, errUI = pcall(function()
         end,
     })
     KillBox:CreateDropdown({
+        Name = "Kill Tool",
+        Desc = "Couch is most reliable",
+        Options = KillTools,
+        Default = "Couch",
+        Callback = function(v)
+            S.killTool = tostring(v)
+            S.couchOffset = ToolOffsets[S.killTool] or -3.5
+            logKill("Tool: " .. S.killTool .. " offset " .. tostring(S.couchOffset))
+        end,
+    })
+    KillBox:CreateDropdown({
         Name = "Kill Method",
         Desc = "Choose kill method",
-        Options = {"Self Couch + TP + Void", "Self Couch + TP + Void (Fast)", "Give Couch to Target"},
-        Default = "Self Couch + TP + Void",
+        Options = {"Smart TP Void", "Smart TP Void (Fast)", "Give Tool to Target"},
+        Default = "Smart TP Void",
         Callback = function(v) S.killMethod = tostring(v) logKill("Method: " .. S.killMethod) end,
     })
     KillBox:CreateSlider({
@@ -1068,7 +1169,7 @@ local okUI, errUI = pcall(function()
         Default = S.couchOffset,
         Callback = function(v) S.couchOffset = v end,
     })
-    KillBox:CreateButton({ Name = "Kill Target", Desc = "Kill selected target", Callback = function()
+    KillBox:CreateButton({ Name = "Kill Target", Desc = "Smart kill on selected", Callback = function()
         local t = S.target
         if not t then
             notify({ Title = "Kill", Content = "Select target first", Type = "warning" })
@@ -1076,79 +1177,49 @@ local okUI, errUI = pcall(function()
         end
         task.spawn(function()
             local ok
-            if S.killMethod == "Give Couch to Target" then
-                ok = killGiveCouch(t)
-            elseif S.killMethod == "Self Couch + TP + Void (Fast)" then
-                ok = killSelfCouchVoid(t, 0.01)
+            if S.killMethod == "Give Tool to Target" then
+                ok = killGiveToTarget(t)
+            elseif S.killMethod == "Smart TP Void (Fast)" then
+                ok = killSmart(t, 0.01)
             else
-                ok = killSelfCouchVoid(t, 0.03)
+                ok = killSmart(t, 0.03)
             end
             notify({ Title = "Kill", Content = ok and ("Killed " .. t.Name) or ("Failed: " .. tostring(S.lastLog)), Type = ok and "success" or "error" })
         end)
     end })
-    KillBox:CreateButton({ Name = "Kill All", Desc = "Kill everyone", Callback = function()
+    KillBox:CreateButton({ Name = "Kill All", Desc = "Kill everyone (reuses tool)", Callback = function()
         task.spawn(function()
-            local fast = S.killMethod == "Self Couch + TP + Void (Fast)"
+            local fast = S.killMethod == "Smart TP Void (Fast)"
             local interval = fast and 0.01 or 0.03
             local n = 0
+            local k = 0
             for _, p in ipairs(Players:GetPlayers()) do
                 if p ~= LP and p.Character then
                     n = n + 1
-                    task.spawn(function()
-                        if S.killMethod == "Give Couch to Target" then
-                            killGiveCouch(p)
-                        else
-                            killSelfCouchVoid(p, interval)
-                        end
-                    end)
-                    task.wait(0.5)
+                    local ok = false
+                    if S.killMethod == "Give Tool to Target" then
+                        ok = killGiveToTarget(p)
+                    else
+                        ok = killSmart(p, interval)
+                    end
+                    if ok then k = k + 1 end
+                    task.wait(0.4)
                 end
             end
-            if n > 0 then notify({ Title = "Kill All", Content = n .. " targets", Type = "warning" }) end
+            if n > 0 then notify({ Title = "Kill All", Content = k .. "/" .. n .. " killed", Type = "warning" }) end
         end)
     end })
     KillBox:CreateButton({ Name = "Void Target", Desc = "Void selected target", Callback = function()
         local t = S.target
         if not t then return end
-        task.spawn(function() killSelfCouchVoid(t, 0.03) end)
+        task.spawn(function() killSmart(t, 0.03) end)
     end })
-    KillBox:CreateButton({ Name = "Bring Target", Desc = "Bring target to you", Callback = function()
+    KillBox:CreateButton({ Name = "Bring Target", Desc = "Smart bring to you", Callback = function()
         local t = S.target
-        if not t or not t.Character then return end
-        local tHRP = t.Character:FindFirstChild("HumanoidRootPart")
-        local tHum = t.Character:FindFirstChildOfClass("Humanoid")
-        if not tHRP or not tHum then return end
+        if not t then return end
         task.spawn(function()
-            local lHRP = getHRP()
-            if not lHRP then return end
-            local myCF = lHRP.CFrame
-            giveSelfTool("Couch")
-            task.wait(0.4)
-            local couch = waitForTool("Couch", 1.0)
-            local lc = getChar()
-            local lHum = lc and lc:FindFirstChildOfClass("Humanoid")
-            if couch and lHum then pcall(function() lHum:EquipTool(couch) end) end
-            task.wait(0.3)
-            local endTime = tick() + 8
-            local sat = false
-            local offCF = CFrame.new(0, S.couchOffset, 0)
-            while tick() < endTime do
-                if tHum.Sit then sat = true break end
-                if not tHRP.Parent then break end
-                pcall(function() lHRP.CFrame = tHRP.CFrame * offCF end)
-                task.wait(0.05)
-            end
-            if sat then
-                pcall(function() lHRP.CFrame = myCF end)
-                task.wait(0.15)
-                pcall(function() tHum.Sit = false end)
-                pcall(function() if lHum and lHum.UnequipTools then lHum:UnequipTools() end end)
-                pcall(function() if couch and couch.Parent then couch:Destroy() end end)
-                pcall(function() lHRP.CFrame = myCF * CFrame.new(0, 0, 4) end)
-                notify({ Title = "Bring", Content = t.Name .. " brought", Type = "success" })
-            else
-                notify({ Title = "Bring", Content = "Did not sit", Type = "warning" })
-            end
+            local ok = bringSmart(t)
+            notify({ Title = "Bring", Content = ok and (t.Name .. " brought") or "Failed", Type = ok and "success" or "warning" })
         end)
     end })
     KillBox:CreateButton({ Name = "TP to Target", Desc = "Teleport near target", Callback = function()
@@ -1162,6 +1233,20 @@ local okUI, errUI = pcall(function()
     KillBox:CreateButton({ Name = "Kill Self", Desc = "Reset yourself", Callback = function()
         local h = getHum()
         if h then h.Health = 0 end
+    end })
+
+    local LogBox = KillTab:CreateGroupbox({ Name = "Kill Log", Side = "Right" })
+    LogBox:CreateButton({ Name = "Show Last Log", Desc = "Current kill attempt status", Callback = function()
+        notify({ Title = "Kill Log", Content = S.lastLog ~= "" and S.lastLog or "(empty)", Type = "info", Duration = 10 })
+    end })
+    LogBox:CreateButton({ Name = "Show Full Log", Desc = "All kill attempts", Callback = function()
+        local txt = #S.killLog > 0 and table.concat(S.killLog, "\n") or "(empty)"
+        notify({ Title = "Kill Log (" .. #S.killLog .. ")", Content = txt, Type = "info", Duration = 15 })
+    end })
+    LogBox:CreateButton({ Name = "Clear Log", Desc = "Reset kill log", Callback = function()
+        table.clear(S.killLog)
+        S.lastLog = ""
+        notify({ Title = "Log", Content = "Cleared", Type = "success" })
     end })
 
     local AvRefresh = AvatarTab:CreateGroupbox({ Name = "Refresh / Copy", Side = "Left" })
@@ -1600,6 +1685,14 @@ local okUI, errUI = pcall(function()
         local ok, err = giveSelfTool("Couch")
         notify({ Title = "Tool", Content = ok and "Couch" or tostring(err), Type = ok and "success" or "error" })
     end })
+    JobBox:CreateButton({ Name = "Get Bus", Desc = "Spawn bus", Callback = function()
+        local ok, err = giveSelfTool("Bus")
+        notify({ Title = "Tool", Content = ok and "Bus" or tostring(err), Type = ok and "success" or "error" })
+    end })
+    JobBox:CreateButton({ Name = "Get Ball", Desc = "Spawn ball", Callback = function()
+        local ok, err = giveSelfTool("Ball")
+        notify({ Title = "Tool", Content = ok and "Ball" or tostring(err), Type = ok and "success" or "error" })
+    end })
 end)
 
 if not okUI then
@@ -1752,7 +1845,7 @@ end
 
 notify({
     Title = "APEX HUB",
-    Content = "v8.2 Loaded - " .. LP.Name,
+    Content = "v8.3 Loaded - " .. LP.Name,
     Duration = 4,
     Type = "success",
 })

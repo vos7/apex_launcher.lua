@@ -1,6 +1,20 @@
 if _G.ApexBH_Cleanup then pcall(_G.ApexBH_Cleanup) end
 
-local Velvet = loadstring(game:HttpGet("https://raw.githubusercontent.com/DexCodeSX/Velvet/main/Library.lua"))()
+local Airflow
+do
+    local sources = {
+        "https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau",
+        "https://raw.githubusercontent.com/PookiePepelsss/Airflow-UI/refs/heads/main/Source.luau",
+    }
+    for _, url in ipairs(sources) do
+        local ok, lib = pcall(function() return loadstring(game:HttpGet(url))() end)
+        if ok and type(lib) == "table" and type(lib.CreateWindow) == "function" then
+            Airflow = lib
+            break
+        end
+    end
+    if not Airflow then error("Airflow UI could not be loaded") end
+end
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -517,7 +531,9 @@ local function syncCarFly()
     end)
 end
 
-local Window = Velvet:CreateWindow({
+pcall(function() Airflow:PreloadIcons() end)
+
+local Window = Airflow:CreateWindow({
     Title = "APEX HUB",
     SubTitle = "v8.1 - " .. LP.Name,
     ToggleKey = Enum.KeyCode.RightShift,
@@ -614,7 +630,7 @@ MoveSection:AddButton({
         setLoop("physj", false)
         local h = getHum()
         if h then h.WalkSpeed = 16 h.UseJumpPower = true h.JumpPower = 50 end
-        Velvet:Notify({ Title = "Reset", Content = "Movement restored", Type = "success" })
+        Airflow:Notify({ Title = "Reset", Content = "Movement restored", Type = "success" })
     end,
 })
 
@@ -697,7 +713,7 @@ local function tpTo(x, y, z, name)
     local r = getHRP()
     if r then
         r.CFrame = CFrame.new(x, y, z)
-        Velvet:Notify({ Title = "TP", Content = name or "Done", Type = "success" })
+        Airflow:Notify({ Title = "TP", Content = name or "Done", Type = "success" })
     end
 end
 TPSection:AddButton({ Text = "Spawn", Callback = function() tpTo(4, 4, 2, "Spawn") end })
@@ -722,12 +738,12 @@ TPSection:AddButton({ Text = "Under Boat", Callback = function() tpTo(-108, 0, 8
 TPSection:AddButton({ Text = "Billboard 1", Callback = function() tpTo(-242, 89, -549, "BB1") end })
 TPSection:AddButton({ Text = "Save Position", Callback = function()
     local r = getHRP()
-    if r then S.savedPos = r.CFrame Velvet:Notify({ Title = "Saved", Content = "Position stored", Type = "success" }) end
+    if r then S.savedPos = r.CFrame Airflow:Notify({ Title = "Saved", Content = "Position stored", Type = "success" }) end
 end })
 TPSection:AddButton({ Text = "TP to Saved", Callback = function()
     local r = getHRP()
-    if r and S.savedPos then r.CFrame = S.savedPos Velvet:Notify({ Title = "TP", Content = "Back", Type = "success" })
-    else Velvet:Notify({ Title = "TP", Content = "No saved", Type = "warning" }) end
+    if r and S.savedPos then r.CFrame = S.savedPos Airflow:Notify({ Title = "TP", Content = "Back", Type = "success" })
+    else Airflow:Notify({ Title = "TP", Content = "No saved", Type = "warning" }) end
 end })
 
 local ESPBox = VisualsTab:AddSection("ESP")
@@ -925,8 +941,8 @@ SizeSection:AddButton({ Text = "Stay Small", Callback = function() clothesAction
 SizeSection:AddButton({ Text = "Back to Size", Callback = function() clothesAction("CharacterSizeUp", 1) end })
 SizeSection:AddButton({ Text = "Remove All Tools", Callback = function()
     local ok, n = removeAllTools()
-    if ok then Velvet:Notify({ Title = "Tools", Content = "Removed " .. tostring(n) .. " tools", Type = "success" })
-    else Velvet:Notify({ Title = "Tools", Content = tostring(n), Type = "error" }) end
+    if ok then Airflow:Notify({ Title = "Tools", Content = "Removed " .. tostring(n) .. " tools", Type = "success" })
+    else Airflow:Notify({ Title = "Tools", Content = tostring(n), Type = "error" }) end
 end })
 SizeSection:AddDropdown("houseNum", {
     Text = "House Number",
@@ -936,8 +952,8 @@ SizeSection:AddDropdown("houseNum", {
 })
 SizeSection:AddButton({ Text = "Give House Permission", Callback = function()
     local ok, err = giveHousePermission(S.selectedHouse)
-    if ok then Velvet:Notify({ Title = "House", Content = "Permission for #" .. S.selectedHouse, Type = "success" })
-    else Velvet:Notify({ Title = "House", Content = tostring(err), Type = "error" }) end
+    if ok then Airflow:Notify({ Title = "House", Content = "Permission for #" .. S.selectedHouse, Type = "success" })
+    else Airflow:Notify({ Title = "House", Content = tostring(err), Type = "error" }) end
 end })
 
 local KillSection = KillTab:AddSection("Kill Control")
@@ -981,7 +997,7 @@ KillSection:AddButton({ Text = "Kill Target", Callback = function()
         else
             ok = killSelfCouchVoid(t, 0.03)
         end
-        Velvet:Notify({ Title = "Kill", Content = ok and ("Killed " .. t.Name) or "Failed (check log)", Type = ok and "success" or "error" })
+        Airflow:Notify({ Title = "Kill", Content = ok and ("Killed " .. t.Name) or "Failed (check log)", Type = ok and "success" or "error" })
     end)
 end })
 KillSection:AddButton({ Text = "Kill All", Callback = function()
@@ -1002,7 +1018,7 @@ KillSection:AddButton({ Text = "Kill All", Callback = function()
                 task.wait(0.5)
             end
         end
-        if n > 0 then Velvet:Notify({ Title = "Kill All", Content = n .. " targets", Type = "warning" }) end
+        if n > 0 then Airflow:Notify({ Title = "Kill All", Content = n .. " targets", Type = "warning" }) end
     end)
 end })
 KillSection:AddButton({ Text = "Void Target", Callback = function()
@@ -1037,7 +1053,7 @@ KillSection:AddButton({ Text = "Bring Target", Callback = function()
             task.wait(0.05)
         end
         if sat then
-            Velvet:Notify({ Title = "Bring", Content = t.Name .. " sat", Type = "success" })
+            Airflow:Notify({ Title = "Bring", Content = t.Name .. " sat", Type = "success" })
             task.wait(0.5)
             pcall(function()
                 tHum.Sit = false
@@ -1046,7 +1062,7 @@ KillSection:AddButton({ Text = "Bring Target", Callback = function()
             task.wait(0.3)
             if tHRP.Parent then pcall(function() tHRP.CFrame = savedCF end) end
         else
-            Velvet:Notify({ Title = "Bring", Content = "Did not sit", Type = "warning" })
+            Airflow:Notify({ Title = "Bring", Content = "Did not sit", Type = "warning" })
         end
     end)
 end })
@@ -1080,8 +1096,8 @@ local AvItems = AvatarTab:AddSection("Items")
 local function itemBtn(label, id)
     AvItems:AddButton({ Text = label, Callback = function()
         local ok, err = wearItem(id)
-        if ok then Velvet:Notify({ Title = "Avatar", Content = label, Type = "success" })
-        else Velvet:Notify({ Title = "Avatar", Content = tostring(err), Type = "error" }) end
+        if ok then Airflow:Notify({ Title = "Avatar", Content = label, Type = "success" })
+        else Airflow:Notify({ Title = "Avatar", Content = tostring(err), Type = "error" }) end
     end })
 end
 itemBtn("Dominus Frigidus", 48545806)
@@ -1097,8 +1113,8 @@ local AvChars = AvatarTab:AddSection("Characters")
 local function charBtn(label, parts, name)
     AvChars:AddButton({ Text = label, Callback = function()
         local ok, err = setCharacterChange(parts, name or "APEX")
-        if ok then Velvet:Notify({ Title = "Avatar", Content = label, Type = "success" })
-        else Velvet:Notify({ Title = "Avatar", Content = tostring(err), Type = "error" }) end
+        if ok then Airflow:Notify({ Title = "Avatar", Content = label, Type = "success" })
+        else Airflow:Notify({ Title = "Avatar", Content = tostring(err), Type = "error" }) end
     end })
 end
 charBtn("Headless", {1,1,1,1,1,134082579})
@@ -1112,7 +1128,7 @@ local AvHorror = AvatarTab:AddSection("Horror Skins")
 local function horrorBtn(label, id)
     AvHorror:AddButton({ Text = label, Callback = function()
         local ok = wearItem(id)
-        if ok then Velvet:Notify({ Title = "Avatar", Content = label, Type = "success" }) end
+        if ok then Airflow:Notify({ Title = "Avatar", Content = label, Type = "success" }) end
     end })
 end
 horrorBtn("Jeff The Killer", 14502327402)
@@ -1377,7 +1393,7 @@ end })
 local ServerSection = MiscTab:AddSection("Server")
 ServerSection:AddButton({ Text = "Rejoin Server", Callback = function()
     pcall(function() TS:Teleport(game.PlaceId, LP) end)
-    Velvet:Notify({ Title = "Rejoin", Content = "Teleporting...", Type = "info" })
+    Airflow:Notify({ Title = "Rejoin", Content = "Teleporting...", Type = "info" })
 end })
 ServerSection:AddInput("spamTxt", {
     Text = "Spam Message",
@@ -1442,7 +1458,7 @@ ServerSection:AddButton({ Text = "Fix Movement", Callback = function()
     end
     local tb = UIS:GetFocusedTextBox()
     if tb then pcall(function() tb:ReleaseFocus() end) end
-    Velvet:Notify({ Title = "Movement", Content = "Fixed", Type = "success" })
+    Airflow:Notify({ Title = "Movement", Content = "Fixed", Type = "success" })
 end })
 ServerSection:AddToggle("shiftlock", {
     Text = "Shiftlock",
@@ -1457,18 +1473,18 @@ ServerSection:AddButton({ Text = "Unload / Destroy", Callback = function()
 end })
 
 local JobSection = MiscTab:AddSection("Jobs / Tools")
-JobSection:AddButton({ Text = "Bank Job (Police)", Callback = function() giveJob("5183368649", "17441252635") Velvet:Notify({ Title = "Job", Content = "Bank Job", Type = "success" }) end })
+JobSection:AddButton({ Text = "Bank Job (Police)", Callback = function() giveJob("5183368649", "17441252635") Airflow:Notify({ Title = "Job", Content = "Bank Job", Type = "success" }) end })
 JobSection:AddButton({ Text = "Get Bomb", Callback = function()
     local ok, err = giveSelfTool("Bomb")
-    Velvet:Notify({ Title = "Tool", Content = ok and "Bomb" or tostring(err), Type = ok and "success" or "error" })
+    Airflow:Notify({ Title = "Tool", Content = ok and "Bomb" or tostring(err), Type = ok and "success" or "error" })
 end })
 JobSection:AddButton({ Text = "Get Bank KeyCard", Callback = function()
     local ok, err = giveSelfTool("BankKeyCard")
-    Velvet:Notify({ Title = "Tool", Content = ok and "KeyCard" or tostring(err), Type = ok and "success" or "error" })
+    Airflow:Notify({ Title = "Tool", Content = ok and "KeyCard" or tostring(err), Type = ok and "success" or "error" })
 end })
 JobSection:AddButton({ Text = "Get Couch", Callback = function()
     local ok, err = giveSelfTool("Couch")
-    Velvet:Notify({ Title = "Tool", Content = ok and "Couch" or tostring(err), Type = ok and "success" or "error" })
+    Airflow:Notify({ Title = "Tool", Content = ok and "Couch" or tostring(err), Type = ok and "success" or "error" })
 end })
 
 addConn(UIS.JumpRequest:Connect(function()
@@ -1606,11 +1622,11 @@ _G.ApexBH_Cleanup = function()
     for _, ch in ipairs(Light:GetChildren()) do
         if ch.Name:sub(1, 5) == "APEX_" then pcall(function() ch:Destroy() end) end
     end
-    pcall(function() Velvet:Destroy() end)
+    pcall(function() Airflow:Destroy() end)
     _G.ApexBH_Cleanup = nil
 end
 
-Velvet:Notify({
+Airflow:Notify({
     Title = "APEX HUB",
     Content = "v8.1 Loaded - " .. LP.Name,
     Duration = 4,

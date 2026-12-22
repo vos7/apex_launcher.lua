@@ -23,8 +23,9 @@ end
 
 local Remotes = RS:WaitForChild("Remotes", 15)
 local CommF = Remotes and Remotes:WaitForChild("CommF_", 15)
-local RegisterAttack = Remotes and Remotes:FindFirstChild("RegisterAttack")
-local RegisterHit = Remotes and Remotes:FindFirstChild("RegisterHit")
+local Net = RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Net")
+local RegisterAttack = Net and (Net:FindFirstChild("RE/RegisterAttack") or Net:FindFirstChild("RegisterAttack"))
+local RegisterHit = Net and (Net:FindFirstChild("RE/RegisterHit") or Net:FindFirstChild("RegisterHit"))
 local ShootGunEvent = Remotes and Remotes:FindFirstChild("ShootGunEvent")
 
 local function invokeComm(...)
@@ -35,7 +36,7 @@ local function invokeComm(...)
     return nil
 end
 
-local SEA_IDS = {[2753915549]=1,[4442272183]=2,[7449423635]=3,[85211729168715]=1,[79091703265657]=2,[100117331123089]=3}
+local SEA_IDS = {[2753915549]=1,[85211729168715]=1,[4442272183]=2,[79091703265657]=2,[7449423635]=3,[100117331123089]=3}
 
 local function getSea()
     local pid = tonumber(game.PlaceId)
@@ -113,25 +114,6 @@ local SEA_QUESTS = {
 [3]={"PiratePortQuest","DragonCrewQuest","VenomCrewQuest","MarineTreeIsland","DeepForestIsland3","DeepForestIsland","DeepForestIsland2","HauntedQuest1","HauntedQuest2","NutsIslandQuest","IceCreamIslandQuest","CakeQuest1","CakeQuest2","ChocQuest1","ChocQuest2","CandyQuest1","TikiQuest1","TikiQuest2","TikiQuest3"},
 }
 
-local QUEST_NPCS = {
-BanditQuest1="Bandit Quest Giver",JungleQuest="Adventurer",BuggyQuest1="Pirate Adventurer",
-DesertQuest="Desert Adventurer",SnowQuest="Villager",MarineQuest2="Marine",SkyQuest="Sky Adventurer",
-PrisonerQuest="Jail Keeper",ImpelQuest="Head Jailer",ColosseumQuest="Colosseum Quest Giver",
-MagmaQuest="The Mayor",FishmanQuest="King Neptune",SkyExp1Quest="Mole",SkyExp2Quest="Sky Quest Giver 2",
-FountainQuest="Freezeburg Quest Giver",Area1Quest="Area 1 Quest Giver",Area2Quest="Area 2 Quest Giver",
-MarineQuest3="Marine Quest Giver",ZombieQuest="Graveyard Quest Giver",SnowMountainQuest="Snow Quest Giver",
-IceSideQuest="Ice Quest Giver",FireSideQuest="Fire Quest Giver",ShipQuest1="Rear Crew Quest Giver",
-ShipQuest2="Front Crew Quest Giver",FrostQuest="Frost Quest Giver",ForgottenQuest="Forgotten Quest Giver",
-PiratePortQuest="Pirate Port Quest Giver",DragonCrewQuest="Dragon Crew Quest Giver",
-VenomCrewQuest="Hydra Town Quest Giver",MarineTreeIsland="Marine Tree Quest Giver",
-DeepForestIsland3="Turtle Adventure Quest Giver",DeepForestIsland="Deep Forest Quest Giver",
-DeepForestIsland2="Deep Forest Area 2 Quest Giver",HauntedQuest1="Haunted Castle Quest Giver 1",
-HauntedQuest2="Haunted Castle Quest Giver 2",NutsIslandQuest="Peanut Quest Giver",
-IceCreamIslandQuest="Ice Cream Quest Giver",CakeQuest1="Cake Quest Giver 1",CakeQuest2="Cake Quest Giver 2",
-ChocQuest1="Chocolate Quest Giver 1",ChocQuest2="Chocolate Quest Giver 2",CandyQuest1="Candy Cane Quest Giver",
-TikiQuest1="Tiki Quest Giver 1",TikiQuest2="Tiki Quest Giver 2",TikiQuest3="Tiki Quest Giver 3",
-}
-
 local BOSSES = {
 {name="The Gorilla King",pos=CFrame.new(-1128,6,-451),lv=20},
 {name="Chef",pos=CFrame.new(-1131,14,4080),lv=55},
@@ -166,6 +148,14 @@ Elite={"Deandre","Diablo","Urban"},
 Bones={"Reborn Skeleton","Living Zombie","Demonic Soul","Posessed Mummy"},
 Ectoplasm={"Ship Deckhand","Ship Engineer","Ship Officer","Ship Steward"},
 TyrantSkies={"Sun-kissed Warrior","Skull Slayer","Isle Champion","Serpent Hunter"},
+}
+
+local FRUIT_NAMES = {
+Rocket=true,Spin=true,Chop=true,Spring=true,Bomb=true,Smoke=true,Spike=true,Flame=true,Falcon=true,Ice=true,
+Sand=true,Dark=true,Diamond=true,Light=true,Rubber=true,Barrier=true,Ghost=true,Magma=true,Door=true,Quake=true,
+Buddha=true,Love=true,Spider=true,Sound=true,Phoenix=true,Portal=true,Rumble=true,Pain=true,Blizzard=true,
+Gravity=true,Mammoth=true,["T-Rex"]=true,Dough=true,Shadow=true,Venom=true,Control=true,Spirit=true,Dragon=true,
+Leopard=true,Kitsune=true,Yeti=true,Gas=true,Blade=true,Creation=true,Eagle=true
 }
 
 local seaNum = getSea()
@@ -208,6 +198,8 @@ local S = {
     autoBoss = false,
     autoChest = false,
     autoBerry = false,
+    autoBone = false,
+    autoFruitSniper = false,
     bringMobs = false,
     bringDist = 120,
     farmMode = "Smart",
@@ -370,6 +362,12 @@ local function getFruits()
             if p then table.insert(list, {model = f, part = p, name = f.Name}) end
         end
     end
+    for _, obj in ipairs(workspace:GetChildren()) do
+        if obj:IsA("Tool") and FRUIT_NAMES[obj.Name] then
+            local p = obj:FindFirstChild("Handle")
+            if p then table.insert(list, {model = obj, part = p, name = obj.Name}) end
+        end
+    end
     return list
 end
 
@@ -380,24 +378,6 @@ local function findQuestLocPos(questKey)
         if locs then
             local p = locs:FindFirstChild(questKey)
             if p and p:IsA("BasePart") then return p.Position end
-        end
-    end
-    local npcName = QUEST_NPCS[questKey]
-    if npcName then
-        local chars = workspace:FindFirstChild("Characters")
-        if chars then
-            local npc = chars:FindFirstChild(npcName)
-            if not npc then
-                for _, c in ipairs(chars:GetChildren()) do
-                    if c:IsA("Model") and c.Name:lower():find(npcName:lower(), 1, true) then
-                        npc = c break
-                    end
-                end
-            end
-            if npc then
-                local r = npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChild("Head")
-                if r then return r.Position end
-            end
         end
     end
     return nil
@@ -753,6 +733,58 @@ local function chestTick()
     end
 end
 
+local function boneTick()
+    if not S.autoBone then return end
+    if not alive() then return end
+    if not throttle("bone", 0.35) then return end
+    local root = hrp()
+    local list = getEnemies()
+    local bones = {}
+    for _, e in ipairs(list) do
+        local en = e.Name:lower()
+        if en:find("reborn skeleton") or en:find("living zombie") or en:find("demonic soul") or en:find("posessed mummy") then
+            table.insert(bones, e)
+        end
+    end
+    local target = nearestOf(bones, 1e6)
+    if target then
+        local er = getPartOf(target)
+        if er then
+            pcall(function() root.CFrame = er.CFrame * CFrame.new(0, 3, 0) end)
+            doAttackOn(target)
+            S.statusText = "Bone: " .. target.Name
+        end
+    else
+        local pos = findEnemySpawnPos("HauntedQuest1") or findQuestLocPos("HauntedQuest1")
+        if pos then
+            if (pos - root.Position).Magnitude > 50 then
+                pcall(function() root.CFrame = CFrame.new(pos + Vector3.new(0, 10, 0)) end)
+            end
+            S.statusText = "Bone farm: waiting spawn"
+        end
+    end
+end
+
+local function fruitSniperTick()
+    if not S.autoFruitSniper then return end
+    if not alive() then return end
+    if not throttle("sniper", 0.5) then return end
+    local fruits = getFruits()
+    if #fruits == 0 then return end
+    local best = nearestOf(fruits, 1e6)
+    if best and best.part then
+        local root = hrp()
+        pcall(function() root.CFrame = best.part.CFrame + Vector3.new(0, 3, 0) end)
+        pcall(function()
+            if firetouchinterest then
+                firetouchinterest(root, best.part, 0)
+                firetouchinterest(root, best.part, 1)
+            end
+        end)
+        S.statusText = "Fruit Sniper: " .. best.name
+    end
+end
+
 local function statsTick()
     if not S.autoStats then return end
     if not throttle("stats", 0.25) then return end
@@ -943,6 +975,20 @@ local function tpSea(n)
     elseif n == 3 then invokeComm("TravelZou") end
 end
 
+local function serverHop()
+    local sb = RS:FindFirstChild("__ServerBrowser")
+    if not sb then return end
+    local ok, data = pcall(function() return sb:InvokeServer(1) end)
+    if ok and type(data) == "table" then
+        for jobId, info in pairs(data) do
+            if jobId ~= game.JobId then
+                pcall(function() TS:TeleportToPlaceInstance(game.PlaceId, jobId, LP) end)
+                return
+            end
+        end
+    end
+end
+
 local Window = Airflow:CreateWindow({
     Name = "APEX BLOX FRUITS",
     LoadingSubtitle = LP.Name .. " | " .. seaLabel .. " | Lv " .. tostring(level),
@@ -1038,6 +1084,26 @@ FarmL:CreateToggle({
     Callback = function(v)
         S.autoBerry = v
         setLoop("chest", S.autoChest or S.autoBerry, RunService.Heartbeat, chestTick)
+    end,
+})
+
+FarmL:CreateToggle({
+    Name = "Auto Bone Farm",
+    Flag = "autobone",
+    CurrentValue = false,
+    Callback = function(v)
+        S.autoBone = v
+        setLoop("bone", v, RunService.Heartbeat, boneTick)
+    end,
+})
+
+FarmL:CreateToggle({
+    Name = "Auto Fruit Sniper",
+    Flag = "autosniper",
+    CurrentValue = false,
+    Callback = function(v)
+        S.autoFruitSniper = v
+        setLoop("sniper", v, RunService.Heartbeat, fruitSniperTick)
     end,
 })
 
@@ -1384,6 +1450,7 @@ MR:CreateSlider({ Name = "Fly Speed", Range = { 20, 300 }, Increment = 5, Suffix
 local ML2 = MiscTab:AddLeftGroupbox({ Name = "Server", Icon = "globe" })
 ML2:CreateToggle({ Name = "Anti-AFK", Flag = "antiafk", CurrentValue = true, Callback = function(v) S.antiAfk = v end })
 ML2:CreateButton({ Name = "Rejoin Server", Callback = function() pcall(function() TS:Teleport(game.PlaceId, LP) end) end })
+ML2:CreateButton({ Name = "Server Hop", Callback = function() serverHop() end })
 ML2:CreateButton({ Name = "Unload Script", Callback = function() if _G.ApexBF_Cleanup then pcall(_G.ApexBF_Cleanup) end end })
 
 addConn(UIS.JumpRequest:Connect(function()
@@ -1421,7 +1488,7 @@ task.spawn(function()
 end)
 
 _G.ApexBF_Cleanup = function()
-    S.autoFarm = false S.autoQuest = false S.autoBoss = false S.autoChest = false S.autoBerry = false
+    S.autoFarm = false S.autoQuest = false S.autoBoss = false S.autoChest = false S.autoBerry = false S.autoBone = false S.autoFruitSniper = false
     S.fastAttack = false S.autoBuso = false S.autoSkills = false S.autoStats = false S.silentAim = false
     S.fly = false S.noclip = false S.infJump = false
     for _, c in pairs(S.loops) do pcall(function() c:Disconnect() end) end
@@ -1436,4 +1503,4 @@ _G.ApexBF_Cleanup = function()
     _G.ApexBF_Cleanup = nil
 end
 
-Window:Notify({ Title = "APEX BLOX FRUITS", Text = seaLabel .. " | Lv " .. tostring(level) .. " | Smart Mode", Type = "Info" })
+Window:Notify({ Title = "APEX BLOX FRUITS", Text = seaLabel .. " | Lv " .. tostring(level) .. " | v4.0", Type = "Info" })

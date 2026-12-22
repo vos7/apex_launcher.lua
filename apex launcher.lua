@@ -1,8 +1,14 @@
--- APEX LAUNCHER v9.2 - GitHub + jsDelivr Fallback + Delta Safe Join
--- Put this inside: vos7/Brookhaven.lua -> apex launcher.lua
+-- APEX LAUNCHER v9.3 - Fixed Custom Card Injection + GitHub/jsDelivr URLs
 if _G.ApexLauncher_Cleanup then pcall(_G.ApexLauncher_Cleanup) end
 
-local Airflow = loadstring(game:HttpGet("https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau"))()
+local function httpGet(url)
+    local fn = game.HttpGetAsync or game.HttpGet
+    local ok, res = pcall(fn, game, url)
+    if ok and type(res) == "string" and #res > 0 then return res end
+    error("HttpGet failed: " .. tostring(res))
+end
+
+local Airflow = loadstring(httpGet("https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau"))()
 
 local Players          = game:GetService("Players")
 local TeleportService  = game:GetService("TeleportService")
@@ -199,12 +205,8 @@ end
 local function scriptMatchesGame(script)
     local pidCur = tonumber(game.PlaceId)
     local pidScr = tonumber(script.placeId)
-    if pidCur and pidScr and pidCur == pidScr then
-        return true, "PlaceId"
-    end
-    if tostring(game.PlaceId) == tostring(script.placeId) then
-        return true, "PlaceId(str)"
-    end
+    if pidCur and pidScr and pidCur == pidScr then return true, "PlaceId" end
+    if tostring(game.PlaceId) == tostring(script.placeId) then return true, "PlaceId(str)" end
     if script.fingerprint then
         local ok, res = pcall(script.fingerprint)
         if ok and res then return true, "Fingerprint" end
@@ -238,13 +240,13 @@ local function detectCurrentScript()
 end
 
 local detectedScript, detectedReason = detectCurrentScript()
-print(string.format("[APEX LAUNCHER v9.2] Game: %s | PlaceId: %s | Detected: %s (%s)",
+print(string.format("[APEX LAUNCHER v9.3] Game: %s | PlaceId: %s | Detected: %s (%s)",
     game.Name, tostring(game.PlaceId),
     detectedScript and detectedScript.scriptName or "NONE",
     tostring(detectedReason)))
 
 -- ============================================================================
--- FETCH (GitHub Raw -> jsDelivr)
+-- FETCH / QUEUE / JOIN / EXECUTE
 -- ============================================================================
 local function fetchFirstWorking(urls)
     if type(urls) == "string" then urls = { urls } end
@@ -260,9 +262,6 @@ local function fetchFirstWorking(urls)
     return nil, lastErr or "no urls"
 end
 
--- ============================================================================
--- AUTO-EXEC QUEUE
--- ============================================================================
 local function queueAutoExec(urls)
     if not CONFIG.AUTO_EXEC_ON_JOIN then return false, "disabled by config" end
     local list = type(urls) == "string" and { urls } or urls
@@ -299,9 +298,6 @@ local function queueAutoExec(urls)
     return false, tostring(err)
 end
 
--- ============================================================================
--- JOIN (Delta-safe sequential fallback)
--- ============================================================================
 local function fetchJobId(placeId)
     local ok, resp = pcall(function()
         return game:HttpGet("https://games.roblox.com/v1/games/" .. tostring(placeId) .. "/servers/Public?limit=10&sortOrder=Asc")
@@ -400,9 +396,6 @@ local function attemptJoin(script, onError, onSuccess, onLog)
     end)
 end
 
--- ============================================================================
--- EXECUTE SCRIPT
--- ============================================================================
 local function executeScript(script, onError, onSuccess)
     task.spawn(function()
         local src, used = fetchFirstWorking(script.urls or script.url)
@@ -459,14 +452,12 @@ local ScriptsTab = Window:CreateTab({
     Desc = "My scripts",
 })
 
+local gameInfoText = string.format("Game: %s | PlaceId: %s", game.Name, tostring(game.PlaceId))
 local anchorBox = ScriptsTab:AddLeftGroupbox({ Name = "Scripts", Icon = "list" })
-anchorBox:CreateLabel({
-    Text = string.format("Game: %s | PlaceId: %s", game.Name, tostring(game.PlaceId)),
-    UpdateRate = 9999,
-})
+anchorBox:CreateLabel({ Text = gameInfoText, UpdateRate = 9999 })
 
 -- ============================================================================
--- FIND AIRFLOW UI
+-- FIND PAGE SCROLLER (v9.3 robust)
 -- ============================================================================
 local launcherScreenGui = nil
 
@@ -477,71 +468,68 @@ local function findLabelByText(root, text)
     return nil
 end
 
-local function findAirflowScreenGui()
-    for _, root in ipairs(getGuiRoots()) do
-        if root then
-            for _, sg in ipairs(root:GetChildren()) do
-                if sg:IsA("ScreenGui") then
-                    local lbl = findLabelByText(sg, "My scripts")
-                    if lbl then return sg, lbl end
-                end
-            end
-        end
-    end
-    return nil, nil
-end
-
-local function findScriptsScroller()
-    local deadline = os.clock() + 8
+local function findPageContainer()
+    local deadline = os.clock() + 6
     while os.clock() < deadline do
-        local sg, lbl = findAirflowScreenGui()
-        if sg and lbl then
-            launcherScreenGui = sg
-            local cur = lbl
-            for _ = 1, 6 do
-                cur = cur and cur.Parent
-                if not cur then break end
-                local best = nil
-                for _, d in ipairs(cur:GetDescendants()) do
-                    if d:IsA("ScrollingFrame") and d:FindFirstChildWhichIsA("UIListLayout") then
-                        if not best or d.AbsoluteSize.X > best.AbsoluteSize.X then
-                            best = d
+        for _, root in ipairs(getGuiRoots()) do
+            if root then
+                for _, sg in ipairs(root:GetChildren()) do
+                    if sg:IsA("ScreenGui") then
+                        local lbl = findLabelByText(sg, gameInfoText)
+                        if lbl then
+                            launcherScreenGui = sg
+                            local cur = lbl
+                            local fallback = nil
+                            for _ = 1, 14 do
+                                cur = cur and cur.Parent
+                                if not cur or cur == sg then break end
+                                if cur:IsA("ScrollingFrame") then
+                                    return cur, sg, false
+                                end
+                                if not fallback and cur:IsA("Frame") and cur.AbsoluteSize.X > 280 and cur.AbsoluteSize.Y > 200 then
+                                    fallback = cur
+                                end
+                            end
+                            if fallback then
+                                return fallback, sg, true
+                            end
                         end
                     end
                 end
-                if best then return best, sg, lbl end
             end
         end
         task.wait(0.15)
     end
-    return nil, nil, nil
+    return nil, nil, false
 end
 
-local function findSearchBox(sg)
-    if not sg then return nil end
-    for _, d in ipairs(sg:GetDescendants()) do
-        if d:IsA("TextBox") and (d.PlaceholderText or ""):lower():find("search") then
-            return d
+local function prepareScroller(container, isFallbackFrame)
+    if not container then return nil end
+    local scroller = container
+    if isFallbackFrame or not container:IsA("ScrollingFrame") then
+        -- create our own ScrollingFrame inside the tab content frame
+        for _, ch in ipairs(container:GetChildren()) do
+            if ch:IsA("ScrollingFrame") or ch:IsA("Frame") or ch:IsA("CanvasGroup") then
+                pcall(function() ch:Destroy() end)
+            end
         end
+        local sf = Instance.new("ScrollingFrame")
+        sf.Name = "APEX_CustomScroller"
+        sf.Size = UDim2.new(1, 0, 1, 0)
+        sf.Position = UDim2.new(0, 0, 0, 0)
+        sf.BackgroundTransparency = 1
+        sf.BorderSizePixel = 0
+        sf.Parent = container
+        scroller = sf
     end
-    return nil
+    return scroller
 end
 
 -- ============================================================================
 -- CARDS + BANNER
 -- ============================================================================
 local cardWrappers = {}
-local searchFilterText = ""
 local bannerRefs = {}
-
-local function refreshCardVisibility()
-    local q = searchFilterText:lower():gsub("^%s+", ""):gsub("%s+$", "")
-    for _, item in ipairs(cardWrappers) do
-        local s = item.script
-        local hay = (s.gameName .. " " .. s.scriptName .. " " .. s.desc .. " " .. (s.category or "")):lower()
-        item.wrapper.Visible = (q == "" or hay:find(q, 1, true) ~= nil)
-    end
-end
 
 local function updateBanner()
     if not bannerRefs.banner or not bannerRefs.banner.Parent then return end
@@ -566,9 +554,7 @@ local function updateAllCards()
         local script = item.script
         local inGame = scriptMatchesGame(script)
         item.inGame = inGame
-        if detectedScript == script then
-            item.inGame = true
-        end
+        if detectedScript == script then item.inGame = true end
 
         item.statusTxt.Text = item.inGame and "READY" or "JOIN TO USE"
         item.statusTxt.TextColor3 = item.inGame and COL.green or COL.accent
@@ -1004,29 +990,19 @@ local function buildCardsIntoScroller(scroller)
 
         table.insert(cardWrappers, itemRef)
     end
-    refreshCardVisibility()
     updateAllCards()
 end
 
 -- ============================================================================
--- MAIN FLOW + AUTO-RESCAN
+-- MAIN FLOW
 -- ============================================================================
 task.spawn(function()
-    local scroller, sg = findScriptsScroller()
+    local container, sg, isFallback = findPageContainer()
+    local scroller = prepareScroller(container, isFallback)
     if scroller then
-        launcherScreenGui = sg
         buildCardsIntoScroller(scroller)
-
-        local searchBox = findSearchBox(sg)
-        if searchBox then
-            _G.ApexLauncher_Conns = _G.ApexLauncher_Conns or {}
-            local conn = searchBox:GetPropertyChangedSignal("Text"):Connect(function()
-                searchFilterText = searchBox.Text or ""
-                refreshCardVisibility()
-            end)
-            table.insert(_G.ApexLauncher_Conns, conn)
-        end
     else
+        -- final fallback: buttons in anchorBox
         for _, script in ipairs(SCRIPTS) do
             local inGame = scriptMatchesGame(script)
             anchorBox:CreateButton({
@@ -1053,7 +1029,6 @@ task.spawn(function()
             local curS, curR = detectCurrentScript()
             if curS and (curS ~= detectedScript or curR ~= detectedReason) then
                 detectedScript, detectedReason = curS, curR
-                print(string.format("[APEX LAUNCHER v9.2] Re-detected: %s (%s)", curS.scriptName, tostring(curR)))
                 pcall(updateAllCards)
             end
             task.wait(1)
@@ -1077,4 +1052,4 @@ _G.ApexLauncher_Cleanup = function()
     _G.ApexLauncher_Cleanup = nil
 end
 
-print("[APEX LAUNCHER v9.2] Loaded")
+print("[APEX LAUNCHER v9.3] Loaded")

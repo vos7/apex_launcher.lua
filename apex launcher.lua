@@ -1,25 +1,12 @@
 if _G.ApexLauncher_Cleanup then pcall(_G.ApexLauncher_Cleanup) end
 
-local function safeHttpGet(url)
+local function httpGet(url)
     local ok, res = pcall(function() return game:HttpGet(url) end)
-    if ok and type(res) == "string" and #res > 0 then return true, res end
-
-    ok, res = pcall(function() return game:HttpGetAsync(url) end)
-    if ok and type(res) == "string" and #res > 0 then return true, res end
-
-    local req = (syn and syn.request) or (http and http.request) or http_request or request
-    if req then
-        ok, res = pcall(function() return req({ Url = url, Method = "GET" }) end)
-        if ok and type(res) == "table" and type(res.Body) == "string" and #res.Body > 0 then
-            return true, res.Body
-        end
-    end
-    return false, res
+    if ok and type(res) == "string" and #res > 0 then return res end
+    error("HttpGet failed: " .. tostring(res))
 end
 
-local okAir, airSrc = safeHttpGet("https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau")
-if not okAir then error("Airflow load failed: " .. tostring(airSrc)) end
-local Airflow = loadstring(airSrc)()
+local Airflow = loadstring(httpGet("https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau"))()
 
 local Players          = game:GetService("Players")
 local TeleportService  = game:GetService("TeleportService")
@@ -45,7 +32,6 @@ local SCRIPTS = {
         urls = {
             REPO_RAW .. "Brookhaven.lua",
             REPO_JSD .. "Brookhaven.lua",
-            REPO_RAW .. "brookhaven.lua",
         },
         placeId    = 4924922222,
         placeIds   = { 4924922222 },
@@ -77,7 +63,8 @@ local SCRIPTS = {
         urls = {
             REPO_RAW .. "bloxfruit.lua",
             REPO_JSD .. "bloxfruit.lua",
-            REPO_RAW .. "BloxFruits.lua",
+            "https://raw.githubusercontent.com/vos7/Brookhaven.lua/main/bloxfruit.lua",
+            "https://cdn.jsdelivr.net/gh/vos7/Brookhaven.lua@main/bloxfruit.lua",
         },
         placeId    = 2753915549,
         placeIds   = { 2753915549, 4442272183, 7449423635, 7441598531 },
@@ -102,7 +89,8 @@ local SCRIPTS = {
         urls = {
             REPO_RAW .. "Rochess.lua",
             REPO_JSD .. "Rochess.lua",
-            REPO_RAW .. "RoChess.lua",
+            "https://raw.githubusercontent.com/vos7/Brookhaven.lua/main/Rochess.lua",
+            "https://cdn.jsdelivr.net/gh/vos7/Brookhaven.lua@main/Rochess.lua",
         },
         placeId    = 130878180532794,
         placeIds   = { 130878180532794 },
@@ -121,7 +109,8 @@ local SCRIPTS = {
         urls = {
             REPO_RAW .. "mm2.lua",
             REPO_JSD .. "mm2.lua",
-            REPO_RAW .. "MM2.lua",
+            "https://raw.githubusercontent.com/vos7/Brookhaven.lua/main/mm2.lua",
+            "https://cdn.jsdelivr.net/gh/vos7/Brookhaven.lua@main/mm2.lua",
         },
         placeId    = 142823291,
         placeIds   = { 142823291 },
@@ -172,7 +161,9 @@ end
 local universeCache = {}
 local function resolveUniverseId(placeId)
     if universeCache[placeId] then return universeCache[placeId] end
-    local ok, resp = safeHttpGet("https://apis.roblox.com/universes/v1/places/" .. tostring(placeId) .. "/universe")
+    local ok, resp = pcall(function()
+        return game:HttpGet("https://apis.roblox.com/universes/v1/places/" .. tostring(placeId) .. "/universe")
+    end)
     if ok and type(resp) == "string" then
         local okD, data = pcall(function() return HttpService:JSONDecode(resp) end)
         if okD and type(data) == "table" and data.universeId then
@@ -281,7 +272,7 @@ local function detectCurrentScript()
 end
 
 local detectedScript, detectedReason = detectCurrentScript()
-print(string.format("[APEX LAUNCHER v9.6] Game: %s | PlaceId: %s | Detected: %s (%s)",
+print(string.format("[APEX LAUNCHER v9.7] Game: %s | PlaceId: %s | Detected: %s (%s)",
     game.Name, tostring(game.PlaceId),
     detectedScript and detectedScript.scriptName or "NONE",
     tostring(detectedReason)))
@@ -313,7 +304,7 @@ local function fetchFirstWorking(urls)
     if type(urls) == "string" then urls = { urls } end
     local lastErr = "no urls"
     for _, url in ipairs(urls or {}) do
-        local ok, data = safeHttpGet(url)
+        local ok, data = pcall(function() return game:HttpGet(url) end)
         if ok and type(data) == "string" then
             if isBadHttpBody(data) then
                 lastErr = "HTTP 404/invalid body: " .. tostring(url)
@@ -330,6 +321,7 @@ local function fetchFirstWorking(urls)
             end
         else
             lastErr = "request failed: " .. tostring(url) .. " (" .. tostring(data) .. ")"
+            print("[APEX LAUNCHER] Request failed: " .. tostring(url) .. " -> " .. tostring(data))
         end
     end
     return nil, lastErr
@@ -359,9 +351,8 @@ local function queueAutoExec(urls)
 
     local code = 'task.wait(5) pcall(function() '
         .. 'local urls = {' .. table.concat(quoted, ",") .. '} '
-        .. 'local fn = game.HttpGetAsync or game.HttpGet '
         .. 'local src for _,u in ipairs(urls) do '
-        .. 'local ok,d = pcall(fn,game,u) '
+        .. 'local ok,d = pcall(function() return game:HttpGet(u) end) '
         .. 'if ok and type(d)=="string" and #d>30 then '
         .. 'local t=d:gsub("^%s+","") '
         .. 'if not t:find("^404:") and not t:find("^<!DOCTYPE") and not t:find("^<html") then '
@@ -375,7 +366,9 @@ local function queueAutoExec(urls)
 end
 
 local function fetchJobId(placeId)
-    local ok, resp = safeHttpGet("https://games.roblox.com/v1/games/" .. tostring(placeId) .. "/servers/Public?limit=10&sortOrder=Asc")
+    local ok, resp = pcall(function()
+        return game:HttpGet("https://games.roblox.com/v1/games/" .. tostring(placeId) .. "/servers/Public?limit=10&sortOrder=Asc")
+    end)
     if ok and type(resp) == "string" then
         local okD, data = pcall(function() return HttpService:JSONDecode(resp) end)
         if okD and type(data) == "table" and data.data and data.data[1] and data.data[1].id then
@@ -1113,4 +1106,4 @@ _G.ApexLauncher_Cleanup = function()
     _G.ApexLauncher_Cleanup = nil
 end
 
-print("[APEX LAUNCHER v9.6] Loaded")
+print("[APEX LAUNCHER v9.7] Loaded")

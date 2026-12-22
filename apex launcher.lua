@@ -1,4 +1,3 @@
--- APEX LAUNCHER v9.4 - GitHub + jsDelivr Fallback - 4 Games (BH, BF, Chess, MM2)
 if _G.ApexLauncher_Cleanup then pcall(_G.ApexLauncher_Cleanup) end
 
 local function httpGet(url)
@@ -18,9 +17,6 @@ local CoreGui          = game:GetService("CoreGui")
 local GuiService       = game:GetService("GuiService")
 local LP               = Players.LocalPlayer
 
--- ============================================================================
--- CONFIG
--- ============================================================================
 local CONFIG = {
     AUTO_EXEC_ON_JOIN = true,
     TELEPORT_TIMEOUT  = 8,
@@ -129,9 +125,6 @@ local SCRIPTS = {
     },
 }
 
--- ============================================================================
--- COLORS / TWEEN
--- ============================================================================
 local COL = {
     card        = Color3.fromRGB(26, 29, 36),
     cardHover   = Color3.fromRGB(32, 36, 45),
@@ -150,9 +143,6 @@ local COL = {
 }
 local TI = { fast = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out) }
 
--- ============================================================================
--- GUI ROOTS / ICONS
--- ============================================================================
 local function getGuiRoots()
     local roots = {}
     local okH, hui = pcall(function() if type(gethui) == "function" then return gethui() end end)
@@ -220,9 +210,6 @@ local function buildChevronIcon(parent, color, size)
     return root
 end
 
--- ============================================================================
--- SMART DETECTION
--- ============================================================================
 local function normalize(str)
     str = tostring(str):lower()
     str = str:gsub("[^%w%s]", " ")
@@ -285,9 +272,6 @@ print(string.format("[APEX LAUNCHER v9.4] Game: %s | PlaceId: %s | Detected: %s 
     detectedScript and detectedScript.scriptName or "NONE",
     tostring(detectedReason)))
 
--- ============================================================================
--- FETCH / QUEUE / JOIN / EXECUTE
--- ============================================================================
 local function fetchFirstWorking(urls)
     if type(urls) == "string" then urls = { urls } end
     local lastErr
@@ -470,9 +454,6 @@ local function executeScript(script, onError, onSuccess)
     end)
 end
 
--- ============================================================================
--- WINDOW
--- ============================================================================
 local Window = Airflow:CreateWindow({
     Name = "APEX LAUNCHER",
     LoadingSubtitle = LP.Name,
@@ -496,9 +477,6 @@ local gameInfoText = string.format("Game: %s | PlaceId: %s", game.Name, tostring
 local anchorBox = ScriptsTab:AddLeftGroupbox({ Name = "Scripts", Icon = "list" })
 anchorBox:CreateLabel({ Text = gameInfoText, UpdateRate = 9999 })
 
--- ============================================================================
--- FIND PAGE SCROLLER
--- ============================================================================
 local launcherScreenGui = nil
 
 local function findLabelByText(root, text)
@@ -564,9 +542,6 @@ local function prepareScroller(container, isFallbackFrame)
     return scroller
 end
 
--- ============================================================================
--- CARDS + BANNER
--- ============================================================================
 local cardWrappers = {}
 local bannerRefs = {}
 
@@ -1032,9 +1007,6 @@ local function buildCardsIntoScroller(scroller)
     updateAllCards()
 end
 
--- ============================================================================
--- MAIN FLOW
--- ============================================================================
 task.spawn(function()
     local container, sg, isFallback = findPageContainer()
     local scroller = prepareScroller(container, isFallback)
@@ -1074,9 +1046,6 @@ task.spawn(function()
     end)
 end)
 
--- ============================================================================
--- CLEANUP
--- ============================================================================
 _G.ApexLauncher_Cleanup = function()
     if _G.ApexLauncher_Conns then
         for _, c in ipairs(_G.ApexLauncher_Conns) do pcall(function() c:Disconnect() end) end

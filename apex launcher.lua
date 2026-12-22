@@ -1,4 +1,4 @@
--- APEX LAUNCHER v9.3 - Fixed Custom Card Injection + GitHub/jsDelivr URLs
+-- APEX LAUNCHER v9.4 - GitHub + jsDelivr Fallback - 4 Games (BH, BF, Chess, MM2)
 if _G.ApexLauncher_Cleanup then pcall(_G.ApexLauncher_Cleanup) end
 
 local function httpGet(url)
@@ -26,16 +26,20 @@ local CONFIG = {
     TELEPORT_TIMEOUT  = 8,
 }
 
+local REPO_RAW = "https://raw.githubusercontent.com/vos7/Brookhaven.lua/main/"
+local REPO_JSD = "https://cdn.jsdelivr.net/gh/vos7/Brookhaven.lua@main/"
+
 local SCRIPTS = {
     {
         gameName   = "Brookhaven RP",
         scriptName = "APEX BROOKHAVEN",
         category   = "Roleplay",
         urls = {
-            "https://raw.githubusercontent.com/vos7/Brookhaven.lua/main/main.lua",
-            "https://cdn.jsdelivr.net/gh/vos7/Brookhaven.lua@main/main.lua",
+            REPO_RAW .. "main.lua",
+            REPO_JSD .. "main.lua",
         },
         placeId    = 4924922222,
+        placeIds   = { 4924922222 },
         aliases    = { "brookhaven", "brookhaven rp", "bh" },
         desc       = "Kill by couch, protection, troll, fly, ESP and more",
         fingerprint = function()
@@ -58,14 +62,39 @@ local SCRIPTS = {
         end,
     },
     {
+        gameName   = "Blox Fruits",
+        scriptName = "APEX BLOX FRUITS",
+        category   = "RPG / Grind",
+        urls = {
+            REPO_RAW .. "bloxfruit.lua",
+            REPO_JSD .. "bloxfruit.lua",
+        },
+        placeId    = 2753915549,
+        placeIds   = { 2753915549, 4442272183, 7441598531 },
+        aliases    = { "blox fruits", "bloxfruit", "blox fruits update" },
+        desc       = "Auto farm, Sea 1/2/3 detect, quests, ESP, teleport, fly",
+        fingerprint = function()
+            local re = game:GetService("ReplicatedStorage")
+            local rem = re:FindFirstChild("Remotes")
+            if rem and (rem:FindFirstChild("CommF_") or rem:FindFirstChild("CommE")) then
+                return true
+            end
+            if workspace:FindFirstChild("SeaBeasts") or workspace:FindFirstChild("ChestModels") then
+                return true
+            end
+            return false
+        end,
+    },
+    {
         gameName   = "RoChess",
         scriptName = "APEX CHESS",
         category   = "Chess",
         urls = {
-            "https://raw.githubusercontent.com/vos7/Brookhaven.lua/main/Rochess.lua",
-            "https://cdn.jsdelivr.net/gh/vos7/Brookhaven.lua@main/Rochess.lua",
+            REPO_RAW .. "Rochess.lua",
+            REPO_JSD .. "Rochess.lua",
         },
         placeId    = 130878180532794,
+        placeIds   = { 130878180532794 },
         aliases    = { "rochess", "chess" },
         desc       = "Auto play, opening book, arrows, scanner, stats",
         fingerprint = function()
@@ -79,10 +108,11 @@ local SCRIPTS = {
         scriptName = "APEX MM2",
         category   = "Round-based",
         urls = {
-            "https://raw.githubusercontent.com/vos7/Brookhaven.lua/main/mm2.lua",
-            "https://cdn.jsdelivr.net/gh/vos7/Brookhaven.lua@main/mm2.lua",
+            REPO_RAW .. "mm2.lua",
+            REPO_JSD .. "mm2.lua",
         },
         placeId    = 142823291,
+        placeIds   = { 142823291 },
         aliases    = { "murder mystery 2", "mm2", "murder mystery" },
         desc       = "Role ESP, silent aim, kill aura, auto farm, fly, godmode",
         fingerprint = function()
@@ -203,10 +233,13 @@ local function normalize(str)
 end
 
 local function scriptMatchesGame(script)
-    local pidCur = tonumber(game.PlaceId)
-    local pidScr = tonumber(script.placeId)
-    if pidCur and pidScr and pidCur == pidScr then return true, "PlaceId" end
-    if tostring(game.PlaceId) == tostring(script.placeId) then return true, "PlaceId(str)" end
+    local pidCur = tostring(game.PlaceId)
+    if script.placeId and pidCur == tostring(script.placeId) then return true, "PlaceId" end
+    if script.placeIds then
+        for _, id in ipairs(script.placeIds) do
+            if pidCur == tostring(id) then return true, "PlaceId(sea)" end
+        end
+    end
     if script.fingerprint then
         local ok, res = pcall(script.fingerprint)
         if ok and res then return true, "Fingerprint" end
@@ -228,7 +261,14 @@ local function scriptMatchesGame(script)
 end
 
 local function isExactPlace(script)
-    return tostring(game.PlaceId) == tostring(script.placeId)
+    local pidCur = tostring(game.PlaceId)
+    if script.placeId and pidCur == tostring(script.placeId) then return true end
+    if script.placeIds then
+        for _, id in ipairs(script.placeIds) do
+            if pidCur == tostring(id) then return true end
+        end
+    end
+    return false
 end
 
 local function detectCurrentScript()
@@ -240,7 +280,7 @@ local function detectCurrentScript()
 end
 
 local detectedScript, detectedReason = detectCurrentScript()
-print(string.format("[APEX LAUNCHER v9.3] Game: %s | PlaceId: %s | Detected: %s (%s)",
+print(string.format("[APEX LAUNCHER v9.4] Game: %s | PlaceId: %s | Detected: %s (%s)",
     game.Name, tostring(game.PlaceId),
     detectedScript and detectedScript.scriptName or "NONE",
     tostring(detectedReason)))
@@ -313,7 +353,7 @@ end
 
 local function attemptJoin(script, onError, onSuccess, onLog)
     if isExactPlace(script) then
-        onError("Already in this PlaceId - press EXECUTE")
+        onError("Already in this game - press EXECUTE")
         return
     end
 
@@ -457,7 +497,7 @@ local anchorBox = ScriptsTab:AddLeftGroupbox({ Name = "Scripts", Icon = "list" }
 anchorBox:CreateLabel({ Text = gameInfoText, UpdateRate = 9999 })
 
 -- ============================================================================
--- FIND PAGE SCROLLER (v9.3 robust)
+-- FIND PAGE SCROLLER
 -- ============================================================================
 local launcherScreenGui = nil
 
@@ -507,7 +547,6 @@ local function prepareScroller(container, isFallbackFrame)
     if not container then return nil end
     local scroller = container
     if isFallbackFrame or not container:IsA("ScrollingFrame") then
-        -- create our own ScrollingFrame inside the tab content frame
         for _, ch in ipairs(container:GetChildren()) do
             if ch:IsA("ScrollingFrame") or ch:IsA("Frame") or ch:IsA("CanvasGroup") then
                 pcall(function() ch:Destroy() end)
@@ -1002,7 +1041,6 @@ task.spawn(function()
     if scroller then
         buildCardsIntoScroller(scroller)
     else
-        -- final fallback: buttons in anchorBox
         for _, script in ipairs(SCRIPTS) do
             local inGame = scriptMatchesGame(script)
             anchorBox:CreateButton({
@@ -1052,4 +1090,4 @@ _G.ApexLauncher_Cleanup = function()
     _G.ApexLauncher_Cleanup = nil
 end
 
-print("[APEX LAUNCHER v9.3] Loaded")
+print("[APEX LAUNCHER v9.4] Loaded")

@@ -68,7 +68,8 @@ local S = {
     origBrightness = Light.Brightness,
     espCache = {}, espT = 0,
     lastSafeFramePos = nil, lastSafeFrameTime = nil,
-    killLog = {}, killMethod = "Self Couch + TP + Void",
+    killLog = {}, lastLog = "",
+    killMethod = "Self Couch + TP + Void",
     zeroPos = CFrame.new(0, 0, 0),
     voidPos = CFrame.new(505, -75, 143),
     selectedHouse = "1",
@@ -290,9 +291,11 @@ local function copyFullAvatar(target)
 end
 
 local function logKill(msg)
+    S.lastLog = tostring(msg)
     table.insert(S.killLog, 1, string.format("[%s] %s", os.date("%H:%M:%S"), msg))
     if #S.killLog > 12 then table.remove(S.killLog) end
     print("[APEX] " .. msg)
+    notify({ Title = "Kill Log", Content = tostring(msg), Type = "info", Duration = 4 })
 end
 
 local function killGiveCouch(target)
@@ -318,6 +321,7 @@ local function killGiveCouch(target)
         if cd then pcall(function() fireclickdetector(cd, 1, 1, tHRP.Position) end) end
         task.wait(0.15)
     end
+    logKill("M1 timeout")
     return false
 end
 
@@ -346,15 +350,14 @@ local function killSelfCouchVoid(target, interval)
     local sitDetected = false
     local reequipCD = 0
     local offCF = CFrame.new(0, S.couchOffset, 0)
+    local safeCF = lHRP.CFrame
 
     while tick() < endTime do
         if not tHRP.Parent or tHum.Health <= 0 then
             logKill(string.format("M2 %s: %.0f->%.0f (died during TP)", target.Name, startHP, tHum.Health))
             return true
         end
-
         if lHum.Sit then pcall(function() lHum.Sit = false end) end
-
         if tick() - reequipCD > 0.5 then
             local cur = getChar()
             if cur and not cur:FindFirstChild("Couch") then
@@ -364,29 +367,53 @@ local function killSelfCouchVoid(target, interval)
             end
             reequipCD = tick()
         end
-
+        if lHRP.Parent then safeCF = lHRP.CFrame end
         pcall(function() lHRP.CFrame = tHRP.CFrame * offCF end)
         task.wait(interval or 0.03)
-
         if tHum.SeatPart then
             sitDetected = true
             break
         end
     end
 
-    if not sitDetected then logKill("M2: target never sat (timeout)") return false end
+    if not sitDetected then
+        logKill("M2: target never sat (timeout)")
+        return false
+    end
 
-    task.wait(0.1)
-    pcall(function() tHRP.CFrame = S.zeroPos end)
     task.wait(0.08)
-    pcall(function() tHRP.CFrame = S.voidPos end)
-    task.wait(0.1)
+    pcall(function() lHRP.CFrame = S.zeroPos end)
+    task.wait(0.06)
     pcall(function() lHRP.CFrame = S.voidPos end)
-    task.wait(0.5)
+    task.wait(0.1)
+    pcall(function()
+        if tHum then tHum.Sit = false end
+    end)
+    pcall(function()
+        if lHum and lHum.UnequipTools then lHum:UnequipTools() end
+    end)
+    pcall(function()
+        local cur = getChar()
+        if cur then
+            local cc = cur:FindFirstChild("Couch")
+            if cc then cc:Destroy() end
+        end
+        local bp = LP:FindFirstChild("Backpack")
+        if bp then
+            local bpc = bp:FindFirstChild("Couch")
+            if bpc then bpc:Destroy() end
+        end
+        if couch and couch.Parent then couch:Destroy() end
+    end)
+    task.wait(0.05)
+    pcall(function() lHRP.CFrame = safeCF end)
+    task.wait(0.6)
+    pcall(function() lHRP.CFrame = safeCF end)
     if not tHRP.Parent or tHum.Health <= 0 then
         logKill(string.format("M2 %s: %.0f->%.0f OK", target.Name, startHP, tHum.Health))
         return true
     end
+    logKill(string.format("M2 %s: still alive (%.0f HP)", target.Name, tHum.Health))
     return false
 end
 
@@ -544,10 +571,10 @@ pcall(function() if type(Airflow.PreloadIcons) == "function" then Airflow:Preloa
 
 local Window = Airflow:CreateWindow({
     Name = "APEX HUB",
-    LoadingSubtitle = "v8.1 - " .. LP.Name,
+    LoadingSubtitle = "v8.2 - " .. LP.Name,
     ToggleKey = Enum.KeyCode.RightShift,
     Icon = "crown",
-    Size = UDim2.fromOffset(560, 400),
+    Size = UDim2.fromOffset(700, 540),
 })
 
 local PlayerTab, TeleportTab, VisualsTab, TrollTab, KillTab, AvatarTab, HouseTab, MusicTab, ProtectionTab, MiscTab
@@ -1043,7 +1070,10 @@ local okUI, errUI = pcall(function()
     })
     KillBox:CreateButton({ Name = "Kill Target", Desc = "Kill selected target", Callback = function()
         local t = S.target
-        if not t then return end
+        if not t then
+            notify({ Title = "Kill", Content = "Select target first", Type = "warning" })
+            return
+        end
         task.spawn(function()
             local ok
             if S.killMethod == "Give Couch to Target" then
@@ -1053,7 +1083,7 @@ local okUI, errUI = pcall(function()
             else
                 ok = killSelfCouchVoid(t, 0.03)
             end
-            notify({ Title = "Kill", Content = ok and ("Killed " .. t.Name) or "Failed (check log)", Type = ok and "success" or "error" })
+            notify({ Title = "Kill", Content = ok and ("Killed " .. t.Name) or ("Failed: " .. tostring(S.lastLog)), Type = ok and "success" or "error" })
         end)
     end })
     KillBox:CreateButton({ Name = "Kill All", Desc = "Kill everyone", Callback = function()
@@ -1088,8 +1118,10 @@ local okUI, errUI = pcall(function()
         local tHRP = t.Character:FindFirstChild("HumanoidRootPart")
         local tHum = t.Character:FindFirstChildOfClass("Humanoid")
         if not tHRP or not tHum then return end
-        local savedCF = tHRP.CFrame
         task.spawn(function()
+            local lHRP = getHRP()
+            if not lHRP then return end
+            local myCF = lHRP.CFrame
             giveSelfTool("Couch")
             task.wait(0.4)
             local couch = waitForTool("Couch", 1.0)
@@ -1097,8 +1129,6 @@ local okUI, errUI = pcall(function()
             local lHum = lc and lc:FindFirstChildOfClass("Humanoid")
             if couch and lHum then pcall(function() lHum:EquipTool(couch) end) end
             task.wait(0.3)
-            local lHRP = getHRP()
-            if not lHRP then return end
             local endTime = tick() + 8
             local sat = false
             local offCF = CFrame.new(0, S.couchOffset, 0)
@@ -1109,14 +1139,13 @@ local okUI, errUI = pcall(function()
                 task.wait(0.05)
             end
             if sat then
-                notify({ Title = "Bring", Content = t.Name .. " sat", Type = "success" })
-                task.wait(0.5)
-                pcall(function()
-                    tHum.Sit = false
-                    tHum:ChangeState(Enum.HumanoidStateType.Jumping)
-                end)
-                task.wait(0.3)
-                if tHRP.Parent then pcall(function() tHRP.CFrame = savedCF end) end
+                pcall(function() lHRP.CFrame = myCF end)
+                task.wait(0.15)
+                pcall(function() tHum.Sit = false end)
+                pcall(function() if lHum and lHum.UnequipTools then lHum:UnequipTools() end end)
+                pcall(function() if couch and couch.Parent then couch:Destroy() end end)
+                pcall(function() lHRP.CFrame = myCF * CFrame.new(0, 0, 4) end)
+                notify({ Title = "Bring", Content = t.Name .. " brought", Type = "success" })
             else
                 notify({ Title = "Bring", Content = "Did not sit", Type = "warning" })
             end
@@ -1723,7 +1752,7 @@ end
 
 notify({
     Title = "APEX HUB",
-    Content = "v8.1 Loaded - " .. LP.Name,
+    Content = "v8.2 Loaded - " .. LP.Name,
     Duration = 4,
     Type = "success",
 })

@@ -13,11 +13,13 @@ local LP = Players.LocalPlayer
 
 local Remotes = RS:FindFirstChild("Remotes")
 local CommF = Remotes and Remotes:FindFirstChild("CommF_")
-local CommE = Remotes and Remotes:FindFirstChild("CommE")
 
 local function invokeComm(...)
     if not CommF then return nil end
-    local ok, res = pcall(function() return CommF:InvokeServer(...) end)
+    local args = {...}
+    local ok, res = pcall(function()
+        return CommF:InvokeServer(unpack(args))
+    end)
     if ok then return res end
     return nil
 end

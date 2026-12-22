@@ -1,13 +1,5 @@
 if _G.ApexLauncher_Cleanup then pcall(_G.ApexLauncher_Cleanup) end
 
-local function httpGet(url)
-    local ok, res = pcall(function() return game:HttpGet(url) end)
-    if ok and type(res) == "string" and #res > 0 then return res end
-    error("HttpGet failed: " .. tostring(res))
-end
-
-local Airflow = loadstring(httpGet("https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau"))()
-
 local Players          = game:GetService("Players")
 local TeleportService  = game:GetService("TeleportService")
 local HttpService      = game:GetService("HttpService")
@@ -18,11 +10,12 @@ local LP               = Players.LocalPlayer
 
 local CONFIG = {
     AUTO_EXEC_ON_JOIN = true,
-    TELEPORT_TIMEOUT  = 8,
+    HTTP_TIMEOUT      = 8,
 }
 
 local REPO_RAW = "https://raw.githubusercontent.com/vos7/apex_launcher.lua/main/"
 local REPO_JSD = "https://cdn.jsdelivr.net/gh/vos7/apex_launcher.lua@main/"
+local REPO_GHK = "https://raw.githack.com/vos7/apex_launcher.lua/main/"
 
 local SCRIPTS = {
     {
@@ -32,6 +25,7 @@ local SCRIPTS = {
         urls = {
             REPO_RAW .. "Brookhaven.lua",
             REPO_JSD .. "Brookhaven.lua",
+            REPO_GHK .. "Brookhaven.lua",
         },
         placeId    = 4924922222,
         placeIds   = { 4924922222 },
@@ -63,8 +57,7 @@ local SCRIPTS = {
         urls = {
             REPO_RAW .. "bloxfruit.lua",
             REPO_JSD .. "bloxfruit.lua",
-            "https://raw.githubusercontent.com/vos7/Brookhaven.lua/main/bloxfruit.lua",
-            "https://cdn.jsdelivr.net/gh/vos7/Brookhaven.lua@main/bloxfruit.lua",
+            REPO_GHK .. "bloxfruit.lua",
         },
         placeId    = 2753915549,
         placeIds   = { 2753915549, 4442272183, 7449423635, 7441598531 },
@@ -89,8 +82,7 @@ local SCRIPTS = {
         urls = {
             REPO_RAW .. "Rochess.lua",
             REPO_JSD .. "Rochess.lua",
-            "https://raw.githubusercontent.com/vos7/Brookhaven.lua/main/Rochess.lua",
-            "https://cdn.jsdelivr.net/gh/vos7/Brookhaven.lua@main/Rochess.lua",
+            REPO_GHK .. "Rochess.lua",
         },
         placeId    = 130878180532794,
         placeIds   = { 130878180532794 },
@@ -109,8 +101,7 @@ local SCRIPTS = {
         urls = {
             REPO_RAW .. "mm2.lua",
             REPO_JSD .. "mm2.lua",
-            "https://raw.githubusercontent.com/vos7/Brookhaven.lua/main/mm2.lua",
-            "https://cdn.jsdelivr.net/gh/vos7/Brookhaven.lua@main/mm2.lua",
+            REPO_GHK .. "mm2.lua",
         },
         placeId    = 142823291,
         placeIds   = { 142823291 },
@@ -148,6 +139,54 @@ local COL = {
 }
 local TI = { fast = TweenInfo.new(0.12, Enum.EasingStyle.Quad, Enum.EasingDirection.Out) }
 
+local function rawHttpFn()
+    if type(request) == "function" then return request end
+    if type(http_request) == "function" then return http_request end
+    if type(syn) == "table" and type(syn.request) == "function" then return syn.request end
+    if type(http) == "table" and type(http.request) == "function" then return http.request end
+    return nil
+end
+
+local function safeRequest(opts)
+    local fn = rawHttpFn()
+    if not fn then return nil, "no http function" end
+    local result, finished = nil, false
+    task.spawn(function()
+        local ok, res = pcall(fn, opts)
+        if ok and type(res) == "table" then result = res end
+        finished = true
+    end)
+    local t0 = tick()
+    while not finished and (tick() - t0) < CONFIG.HTTP_TIMEOUT do
+        task.wait(0.1)
+    end
+    if not finished then return nil, "timeout" end
+    if not result then return nil, "request failed" end
+    return result
+end
+
+local function safeHttpGet(url)
+    local res, err = safeRequest({ Url = url, Method = "GET" })
+    if res and type(res.Body) == "string" and #res.Body > 0 then
+        return res.Body
+    end
+    local ok, body = pcall(function() return game:HttpGet(url) end)
+    if ok and type(body) == "string" and #body > 0 then
+        return body
+    end
+    return nil, err or tostring(body)
+end
+
+local function loadAirflow()
+    local src, err = safeHttpGet("https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau")
+    if not src then
+        error("Airflow load failed: " .. tostring(err))
+    end
+    return loadstring(src)()
+end
+
+local Airflow = loadAirflow()
+
 local function getGuiRoots()
     local roots = {}
     local okH, hui = pcall(function() if type(gethui) == "function" then return gethui() end end)
@@ -161,11 +200,9 @@ end
 local universeCache = {}
 local function resolveUniverseId(placeId)
     if universeCache[placeId] then return universeCache[placeId] end
-    local ok, resp = pcall(function()
-        return game:HttpGet("https://apis.roblox.com/universes/v1/places/" .. tostring(placeId) .. "/universe")
-    end)
-    if ok and type(resp) == "string" then
-        local okD, data = pcall(function() return HttpService:JSONDecode(resp) end)
+    local body = safeHttpGet("https://apis.roblox.com/universes/v1/places/" .. tostring(placeId) .. "/universe")
+    if body then
+        local okD, data = pcall(function() return HttpService:JSONDecode(body) end)
         if okD and type(data) == "table" and data.universeId then
             universeCache[placeId] = data.universeId
             return data.universeId
@@ -272,7 +309,7 @@ local function detectCurrentScript()
 end
 
 local detectedScript, detectedReason = detectCurrentScript()
-print(string.format("[APEX LAUNCHER v9.7] Game: %s | PlaceId: %s | Detected: %s (%s)",
+print(string.format("[APEX LAUNCHER v10.0] Game: %s | PlaceId: %s | Detected: %s (%s)",
     game.Name, tostring(game.PlaceId),
     detectedScript and detectedScript.scriptName or "NONE",
     tostring(detectedReason)))
@@ -304,8 +341,8 @@ local function fetchFirstWorking(urls)
     if type(urls) == "string" then urls = { urls } end
     local lastErr = "no urls"
     for _, url in ipairs(urls or {}) do
-        local ok, data = pcall(function() return game:HttpGet(url) end)
-        if ok and type(data) == "string" then
+        local data, err = safeHttpGet(url)
+        if data then
             if isBadHttpBody(data) then
                 lastErr = "HTTP 404/invalid body: " .. tostring(url)
                 print("[APEX LAUNCHER] Skip bad body: " .. tostring(url))
@@ -320,8 +357,8 @@ local function fetchFirstWorking(urls)
                 end
             end
         else
-            lastErr = "request failed: " .. tostring(url) .. " (" .. tostring(data) .. ")"
-            print("[APEX LAUNCHER] Request failed: " .. tostring(url) .. " -> " .. tostring(data))
+            lastErr = "request failed: " .. tostring(url) .. " (" .. tostring(err) .. ")"
+            print("[APEX LAUNCHER] Request failed: " .. tostring(url) .. " -> " .. tostring(err))
         end
     end
     return nil, lastErr
@@ -332,19 +369,19 @@ local function queueAutoExec(urls)
     local list = type(urls) == "string" and { urls } or urls
     if not list or #list == 0 then return false, "no url" end
 
-    local qfunc, src = nil, nil
+    local qfunc = nil
     if type(queue_on_teleport) == "function" then
-        qfunc, src = queue_on_teleport, "queue_on_teleport"
+        qfunc = queue_on_teleport
     elseif type(getgenv) == "function" then
         local g = getgenv()
         if g and type(g.queue_on_teleport) == "function" then
-            qfunc, src = g.queue_on_teleport, "getgenv().queue_on_teleport"
+            qfunc = g.queue_on_teleport
         end
     end
     if not qfunc and type(syn) == "table" and type(syn.queue_on_teleport) == "function" then
-        qfunc, src = syn.queue_on_teleport, "syn.queue_on_teleport"
+        qfunc = syn.queue_on_teleport
     end
-    if not qfunc then return false, "no queue_on_teleport" end
+    if not qfunc then return false, "queue_on_teleport not supported - run script manually after join" end
 
     local quoted = {}
     for _, u in ipairs(list) do table.insert(quoted, '"' .. tostring(u) .. '"') end
@@ -361,16 +398,14 @@ local function queueAutoExec(urls)
         .. 'end)'
 
     local ok, err = pcall(qfunc, code)
-    if ok then return true, src end
+    if ok then return true, "queue_on_teleport" end
     return false, tostring(err)
 end
 
 local function fetchJobId(placeId)
-    local ok, resp = pcall(function()
-        return game:HttpGet("https://games.roblox.com/v1/games/" .. tostring(placeId) .. "/servers/Public?limit=10&sortOrder=Asc")
-    end)
-    if ok and type(resp) == "string" then
-        local okD, data = pcall(function() return HttpService:JSONDecode(resp) end)
+    local body = safeHttpGet("https://games.roblox.com/v1/games/" .. tostring(placeId) .. "/servers/Public?limit=10&sortOrder=Asc")
+    if body then
+        local okD, data = pcall(function() return HttpService:JSONDecode(body) end)
         if okD and type(data) == "table" and data.data and data.data[1] and data.data[1].id then
             return data.data[1].id
         end
@@ -1106,4 +1141,4 @@ _G.ApexLauncher_Cleanup = function()
     _G.ApexLauncher_Cleanup = nil
 end
 
-print("[APEX LAUNCHER v9.7] Loaded")
+print("[APEX LAUNCHER v10.0] Loaded")

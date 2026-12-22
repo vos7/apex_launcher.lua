@@ -1,17 +1,16 @@
 if _G.ApexHub_Cleanup then pcall(_G.ApexHub_Cleanup) end
 
 local Airflow = loadstring(game:HttpGet("https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau"))()
-local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
-local UIS = game:GetService("UserInputService")
-local VU = game:GetService("VirtualUser")
-local VIM = game:GetService("VirtualInputManager")
-local RS = game:GetService("ReplicatedStorage")
-local CS = game:GetService("CollectionService")
-local Light = game:GetService("Lighting")
-local TS = game:GetService("TeleportService")
-local TweenService = game:GetService("TweenService")
-local LP = Players.LocalPlayer
+local Players      = game:GetService("Players")
+local RunService   = game:GetService("RunService")
+local UIS          = game:GetService("UserInputService")
+local VU           = game:GetService("VirtualUser")
+local VIM          = game:GetService("VirtualInputManager")
+local RS           = game:GetService("ReplicatedStorage")
+local CS           = game:GetService("CollectionService")
+local Light        = game:GetService("Lighting")
+local TS           = game:GetService("TeleportService")
+local LP           = Players.LocalPlayer
 
 local function char() return LP.Character end
 local function hrp() local c = char() return c and c:FindFirstChild("HumanoidRootPart") end
@@ -59,29 +58,16 @@ local function getBeli()
     return 0
 end
 
-local function getPartOf(item)
-    if not item then return nil end
-    if typeof(item) == "Instance" then
-        return item:FindFirstChild("UpperTorso") or item:FindFirstChild("HumanoidRootPart") or item:FindFirstChild("Head")
-    end
-    if item.part then return item.part end
-    if item.model then
-        return item.model:FindFirstChild("UpperTorso") or item.model:FindFirstChild("HumanoidRootPart") or item.model:FindFirstChild("Head")
+local function getPos(inst)
+    if not inst then return nil end
+    if inst:IsA("BasePart") then return inst.Position end
+    if inst:IsA("Model") then
+        local ok, piv = pcall(function() return inst:GetPivot().Position end)
+        if ok and piv then return piv end
+        local prim = inst.PrimaryPart
+        if prim then return prim.Position end
     end
     return nil
-end
-
-local function nearestOf(list, maxDist)
-    local r = hrp() if not r then return nil end
-    local best, bd = nil, maxDist or math.huge
-    for _, item in ipairs(list) do
-        local p = getPartOf(item)
-        if p and p.Parent then
-            local d = (p.Position - r.Position).Magnitude
-            if d < bd then bd = d best = item end
-        end
-    end
-    return best, bd
 end
 
 local function getEnemies()
@@ -90,7 +76,7 @@ local function getEnemies()
     if ef then
         for _, m in ipairs(ef:GetChildren()) do
             local h = m:FindFirstChildOfClass("Humanoid")
-            local r = m:FindFirstChild("HumanoidRootPart") or m:FindFirstChild("UpperTorso")
+            local r = m:FindFirstChild("HumanoidRootPart")
             if h and r and h.Health > 0 then table.insert(list, m) end
         end
     end
@@ -156,17 +142,18 @@ local function getFruits()
 end
 
 local S = {
-    autoFarm=false, farmMode="Smart", autoQuest=true, autoChest=false, autoBerry=false,
-    autoBone=false, autoElite=false, autoCake=false, autoDough=false, autoFactory=false,
-    autoPirate=false, autoMaterial=false, materialName="Ectoplasm", autoMastery=false,
-    autoBuso=true, autoStats=false, statName="Melee", statPoints=1,
-    fastAttack=false, silentAim=false, bringMobs=false, bringDist=120,
-    attackDelay=0.08, farmRange=400, skipBoss=false,
+    autoFarm=false, farmMode="Smart", autoQuest=true, autoBuso=true,
+    attackDelay=0.09, farmRange=600, fastAttack=false, skipBoss=false,
+    autoChest=false, autoBerry=false, autoBone=false, autoElite=false,
+    autoCake=false, autoDough=false, autoMaterial=false, materialName="Ectoplasm",
+    autoStats=false, statName="Melee", statPoints=1,
+    silentAim=false, bringMobs=false, bringDist=120,
     espPlayers=false, espEnemies=false, espBosses=false, espFruits=false,
     espChests=false, espBerries=false, espSeaBeasts=false,
     speedVal=16, jumpVal=50, infJump=false, fly=false, flySpd=80, noclip=false,
     antiAfk=true, fullbright=false, autoRejoin=false,
-    statusText="Idle", savedPos=nil,
+    statusText="Idle", debugQuest="?", debugEnemies=0, debugAction="Idle",
+    savedPos=nil, questKey="", questIdx=1,
     loops={}, conns={}, espCache={}, timers={}, hooksInstalled=false, noclipSaved={},
 }
 
@@ -178,10 +165,23 @@ local function setLoop(n,on,ev,fn)
     elseif not on and S.loops[n] then S.loops[n]:Disconnect() S.loops[n]=nil end
 end
 local function throttle(key,dt)
-    local now=os.clock()
-    if now-(S.timers[key] or 0)<dt then return false end
-    S.timers[key]=now
+    local now = tick()
+    if now - (S.timers[key] or 0) < dt then return false end
+    S.timers[key] = now
     return true
+end
+
+local function nearestOf(list, maxDist)
+    local r = hrp() if not r then return nil end
+    local best, bd = nil, maxDist or math.huge
+    for _, item in ipairs(list) do
+        local p = item.part or item:FindFirstChild("HumanoidRootPart") or item:FindFirstChild("UpperTorso")
+        if p and p.Parent then
+            local d = (p.Position - r.Position).Magnitude
+            if d < bd then bd = d best = item end
+        end
+    end
+    return best, bd
 end
 
 local QUESTS = {
@@ -265,6 +265,21 @@ local BOSSES = {
 {name="Cake Queen",pos=CFrame.new(-710,382,-11150),lv=2175},
 }
 
+local ISLANDS_S1 = {
+    ["Starter Island"] = CFrame.new(1053,16,1518),
+    ["Jungle"] = CFrame.new(-1450,45,20),
+    ["Pirate Village"] = CFrame.new(-1150,45,380),
+    ["Desert"] = CFrame.new(-1100,20,-350),
+    ["Frozen Village"] = CFrame.new(-1250,15,-1100),
+    ["Marineford"] = CFrame.new(-2000,20,-4200),
+    ["Skylands"] = CFrame.new(-4800,400,-2500),
+    ["Prison"] = CFrame.new(4800,20,4200),
+    ["Colosseum"] = CFrame.new(-1550,25,-700),
+    ["Magma Village"] = CFrame.new(-5250,20,-750),
+    ["Fishman"] = CFrame.new(61100,21,1560),
+    ["Fountain City"] = CFrame.new(5200,20,4200),
+}
+
 local seaNum = getSea()
 local level = getLevel()
 local seaLabel = "Sea " .. tostring(seaNum)
@@ -297,8 +312,86 @@ end
 
 local currentQuests = buildQuestListForSea(seaNum)
 local bestQuest = findBestQuest(seaNum, level)
-local S_questKey = (bestQuest and bestQuest.key) or "BanditQuest1"
-local S_questIdx = (bestQuest and bestQuest.idx) or 1
+if bestQuest then
+    S.questKey = bestQuest.key
+    S.questIdx = bestQuest.idx
+end
+
+local function getQuestData(key, idx)
+    local qs = QUESTS[key]
+    if qs and qs[idx] then
+        local q = qs[idx]
+        return {key=key, idx=idx, lv=q[1], name=q[2], task=q[3]}
+    end
+    return nil
+end
+
+local function findQuestLocation(questKey)
+    local wo = workspace:FindFirstChild("_WorldOrigin")
+    local locs = wo and wo:FindFirstChild("Locations")
+    if not locs then return nil end
+
+    local part = locs:FindFirstChild(questKey)
+    if part then
+        local pos = getPos(part)
+        if pos then return pos end
+    end
+
+    local noNum = questKey:gsub("%d+$", "")
+    part = locs:FindFirstChild(noNum)
+    if part then
+        local pos = getPos(part)
+        if pos then return pos end
+    end
+
+    local spaced = noNum:gsub("(%l)(%u)", "%1 %2")
+    part = locs:FindFirstChild(spaced)
+    if part then
+        local pos = getPos(part)
+        if pos then return pos end
+    end
+
+    local target = noNum:lower():gsub("%s+", "")
+    for _, child in ipairs(locs:GetChildren()) do
+        local cname = child.Name:lower():gsub("%s+", "")
+        if cname == target or cname:find(target, 1, true) then
+            local pos = getPos(child)
+            if pos then return pos end
+        end
+    end
+    return nil
+end
+
+local function findEnemySpawnLocation(questKey, idx)
+    local wo = workspace:FindFirstChild("_WorldOrigin")
+    local spawns = wo and wo:FindFirstChild("EnemySpawns")
+    if not spawns then return nil end
+
+    local qData = getQuestData(questKey, idx)
+    if qData then
+        for enemyName in pairs(qData.task) do
+            local s = spawns:FindFirstChild(enemyName)
+            if s then
+                local pos = getPos(s)
+                if pos then return pos end
+            end
+        end
+    end
+
+    local qs = QUESTS[questKey]
+    if qs then
+        for _, q in ipairs(qs) do
+            for enemyName in pairs(q[3]) do
+                local s = spawns:FindFirstChild(enemyName)
+                if s then
+                    local pos = getPos(s)
+                    if pos then return pos end
+                end
+            end
+        end
+    end
+    return nil
+end
 
 local function isBossEnemy(m)
     if not m then return false end
@@ -311,44 +404,16 @@ local function isBossEnemy(m)
     return false
 end
 
-local function findQuestLocPos(questKey)
-    local wo = workspace:FindFirstChild("_WorldOrigin")
-    local locs = wo and wo:FindFirstChild("Locations")
-    if locs then
-        local p = locs:FindFirstChild(questKey)
-        if p then
-            if p:IsA("BasePart") then return p.Position end
-            local ok, piv = pcall(function() return p:GetPivot().Position end)
-            if ok and piv then return piv end
-        end
-    end
-    return nil
-end
-
-local function findEnemySpawnPos(questKey)
-    local wo = workspace:FindFirstChild("_WorldOrigin")
-    local spawns = wo and wo:FindFirstChild("EnemySpawns")
-    local qs = QUESTS[questKey]
-    if spawns and qs then
-        for _, q in ipairs(qs) do
-            for name in pairs(q[3]) do
-                local s = spawns:FindFirstChild(name)
-                if s then
-                    if s:IsA("BasePart") then return s.Position end
-                    local ok, piv = pcall(function() return s:GetPivot().Position end)
-                    if ok and piv then return piv end
-                end
-            end
-        end
-    end
-    return nil
-end
-
-local function equipBestTool()
+local function equipWeapon()
     local c = char() if not c then return nil end
     local h = hum() if not h then return nil end
     local cur = c:FindFirstChildOfClass("Tool")
-    if cur and cur.Name ~= "Buso" and cur.Name ~= "Geppo" and cur.Name ~= "Soru" and cur.Name ~= "Ken" then return cur end
+    if cur then
+        local nm = cur.Name
+        if nm ~= "Buso" and nm ~= "Geppo" and nm ~= "Soru" and nm ~= "Ken" and nm ~= "Blox Fruit" then
+            return cur
+        end
+    end
     local bp = LP:FindFirstChild("Backpack")
     if not bp then return nil end
     local chosen, bestScore = nil, -1
@@ -360,6 +425,10 @@ local function equipBestTool()
             elseif tip == "Melee" then score = 35
             elseif tip == "Blox Fruit" then score = 30
             elseif tip == "Gun" then score = 25 end
+            local nm = t.Name:lower()
+            if nm:find("cursed") or nm:find("bisento") or nm:find("dark blade") or nm:find("kikoku") or nm:find("shark") then
+                score = score + 50
+            end
             if score > bestScore then bestScore = score chosen = t end
         end
     end
@@ -367,37 +436,42 @@ local function equipBestTool()
     return chosen
 end
 
-local function doAttackOn(enemy)
+local function attackEnemy(enemy)
     if not enemy then return end
     local root = hrp() if not root then return end
-    local er = getPartOf(enemy) if not er then return end
-    local c = char()
-    local tool = c and c:FindFirstChildOfClass("Tool")
-    if not tool or tool.Name == "Buso" or tool.Name == "Geppo" or tool.Name == "Soru" or tool.Name == "Ken" then
-        tool = equipBestTool()
+    local er = enemy:FindFirstChild("HumanoidRootPart")
+    if not er then return end
+
+    pcall(function()
+        root.CFrame = er.CFrame * CFrame.new(0, 4, 0)
+    end)
+
+    local parts = {}
+    for _, d in ipairs(enemy:GetDescendants()) do
+        if d:IsA("BasePart") then
+            table.insert(parts, {enemy, d})
+        end
+    end
+    if #parts == 0 then
+        parts = {{enemy, er}}
     end
 
-    if RegisterAttack then pcall(function() RegisterAttack:FireServer(0.1) end) end
-    if RegisterHit then pcall(function() RegisterHit:FireServer({{enemy, er}}) end) end
+    if S.fastAttack then
+        if RegisterHit then pcall(function() RegisterHit:FireServer(parts) end) end
+    else
+        if RegisterAttack then pcall(function() RegisterAttack:FireServer(0.1) end) end
+        if RegisterHit then pcall(function() RegisterHit:FireServer(parts) end) end
+    end
 
+    local tool = char():FindFirstChildOfClass("Tool") or equipWeapon()
     if tool then
-        local tip = tool.ToolTip or ""
-        if tip == "Blox Fruit" or tip == "Fruit" then
-            local rem = tool:FindFirstChild("RemoteEvent")
-            if rem then pcall(function() rem:FireServer("TAP", er.Position) end) end
-        elseif tip == "Gun" then
-            local rem = tool:FindFirstChild("RemoteEvent")
-            if rem then pcall(function() rem:FireServer(er.Position, {er}) end) end
-            if ShootGunEvent then pcall(function() ShootGunEvent:FireServer(er.Position, {er}) end) end
-        else
-            local lcr = tool:FindFirstChild("LeftClickRemote")
-            if lcr then
-                local dir = er.Position - root.Position
-                if dir.Magnitude > 0 then dir = dir.Unit end
-                pcall(function() lcr:FireServer(dir, 1) end)
-            end
-        end
         pcall(function() tool:Activate() end)
+        local rem = tool:FindFirstChild("LeftClickRemote")
+        if rem then
+            local dir = er.Position - root.Position
+            if dir.Magnitude > 0 then dir = dir.Unit end
+            pcall(function() rem:FireServer(dir, 1) end)
+        end
     end
 
     pcall(function()
@@ -406,18 +480,8 @@ local function doAttackOn(enemy)
     end)
 end
 
-local function moveToCF(cf, duration)
-    local root = hrp() if not root then return end
-    local dist = (root.Position - cf.Position).Magnitude
-    if dist > 80 then
-        root.CFrame = cf
-    else
-        local tw = TweenService:Create(root, TweenInfo.new(duration or 0.12, Enum.EasingStyle.Linear), {CFrame = cf})
-        tw:Play()
-    end
-end
-
-local function getQuestEnemies(q)
+local function matchQuestEnemies(questKey, idx)
+    local q = getQuestData(questKey, idx)
     local all = getEnemies()
     if not q then return all end
     local out = {}
@@ -433,114 +497,93 @@ local function getQuestEnemies(q)
     return out
 end
 
-local function startSelectedQuest()
-    if not throttle("startquest", 1) then return false end
-    local root = hrp() if not root then return false end
-    local cur = invokeComm("GetCurrentQuest")
-    if cur and cur ~= "" and cur ~= "nil" then return true end
-    local pos = findQuestLocPos(S_questKey)
-    if pos then
-        if (pos - root.Position).Magnitude > 10 then
-            moveToCF(CFrame.new(pos + Vector3.new(0, 5, 0)), 0.2)
-            return false
-        end
-    end
-    invokeComm("StartQuest", S_questKey, S_questIdx)
-    return true
-end
-
 local function farmTick()
     if not S.autoFarm then return end
-    if not alive() then return end
-    if not throttle("farm", S.attackDelay) then return end
+    if not alive() then
+        S.debugAction = "Not alive"
+        return
+    end
+    if not throttle("farm_attack", S.attackDelay) then return end
 
-    if S.autoBuso then
+    local root = hrp()
+    if not root then S.debugAction = "No HRP" return end
+
+    if S.autoBuso and throttle("buso", 1.5) then
         local c = char()
-        if c and not c:FindFirstChild("HasBuso") and not c:HasTag("Buso") then
-            pcall(function() invokeComm("Buso") end)
+        if c and not c:FindFirstChild("HasBuso") and not c:FindFirstChild("Buso") and not c:HasTag("Buso") then
+            invokeComm("Buso")
         end
     end
 
-    local root = hrp() if not root then return end
+    local curQuest = invokeComm("GetCurrentQuest")
+    S.debugQuest = tostring(curQuest or "?")
 
-    if S.farmMode == "Smart" or S.farmMode == "Quest" then
-        if throttle("questcheck", 1.5) then
-            local cur = invokeComm("GetCurrentQuest")
-            if not cur or cur == "" or cur == "nil" then
-                local pos = findQuestLocPos(S_questKey)
-                if pos and (pos - root.Position).Magnitude > 12 then
-                    moveToCF(CFrame.new(pos + Vector3.new(0, 5, 0)), 0.25)
-                    S.statusText = "TP to Quest NPC: " .. S_questKey
+    if S.autoQuest and throttle("quest_check", 1.5) then
+        if not curQuest or curQuest == "" or curQuest == "nil" then
+            local qPos = findQuestLocation(S.questKey)
+            if qPos then
+                if (qPos - root.Position).Magnitude > 15 then
+                    root.CFrame = CFrame.new(qPos + Vector3.new(0, 3, 0))
+                    S.statusText = "TP to quest NPC"
+                    S.debugAction = "TP NPC " .. S.questKey
                     return
                 else
-                    invokeComm("StartQuest", S_questKey, S_questIdx)
-                    S.statusText = "Starting Quest: " .. S_questKey
+                    invokeComm("StartQuest", S.questKey, S.questIdx)
+                    S.statusText = "Starting quest " .. S.questKey
+                    S.debugAction = "StartQuest " .. S.questKey .. " #" .. S.questIdx
                     return
                 end
+            else
+                S.statusText = "Quest loc not found: " .. S.questKey
+                S.debugAction = "No quest loc"
             end
         end
+    end
 
-        local qData = bestQuest and bestQuest.key == S_questKey and bestQuest or {key=S_questKey, idx=S_questIdx, task=QUESTS[S_questKey] and QUESTS[S_questKey][S_questIdx] and QUESTS[S_questKey][S_questIdx][3] or {}}
-        local enemies = getQuestEnemies(qData)
-        if #enemies == 0 then enemies = getEnemies() end
-        if S.skipBoss then
-            local filtered = {}
-            for _, e in ipairs(enemies) do if not isBossEnemy(e) then table.insert(filtered, e) end end
-            enemies = filtered
+    local enemies = matchQuestEnemies(S.questKey, S.questIdx)
+    if #enemies == 0 then enemies = getEnemies() end
+
+    if S.skipBoss then
+        local filtered = {}
+        for _, e in ipairs(enemies) do
+            if not isBossEnemy(e) then table.insert(filtered, e) end
         end
-        local target = nearestOf(enemies, S.farmRange) or nearestOf(enemies, 1e6)
+        enemies = filtered
+    end
 
-        if target then
-            local er = getPartOf(target)
-            if er then
-                local targetCF = CFrame.new(er.Position + Vector3.new(0, 2.5, 0))
-                moveToCF(targetCF, 0.1)
-                doAttackOn(target)
-                S.statusText = "Farming: " .. target.Name
+    S.debugEnemies = #enemies
+    local target = nearestOf(enemies, S.farmRange) or nearestOf(enemies, 1e6)
+
+    if target then
+        attackEnemy(target)
+        S.statusText = "Attacking: " .. target.Name
+        S.debugAction = "Attack " .. target.Name
+    else
+        local spawnPos = findEnemySpawnLocation(S.questKey, S.questIdx) or findQuestLocation(S.questKey)
+        if spawnPos then
+            if (spawnPos - root.Position).Magnitude > 50 then
+                root.CFrame = CFrame.new(spawnPos + Vector3.new(0, 20, 20))
+                S.statusText = "TP to spawn"
+                S.debugAction = "TP spawn"
+            else
+                S.statusText = "Waiting for spawn"
+                S.debugAction = "Wait spawn"
             end
         else
-            local spawnPos = findEnemySpawnPos(S_questKey) or findQuestLocPos(S_questKey)
-            if spawnPos then
-                if (spawnPos - root.Position).Magnitude > 40 then
-                    moveToCF(CFrame.new(spawnPos + Vector3.new(0, 15, 20)), 0.25)
-                    S.statusText = "TP to Spawn: " .. S_questKey
-                else
-                    S.statusText = "Waiting for spawn: " .. S_questKey
-                end
-            else
-                S.statusText = "No enemies / spawn info"
-            end
-        end
-    elseif S.farmMode == "Nearest" then
-        local enemies = getEnemies()
-        local target = nearestOf(enemies, S.farmRange) or nearestOf(enemies, 1e6)
-        if target then
-            local er = getPartOf(target)
-            if er then
-                moveToCF(CFrame.new(er.Position + Vector3.new(0, 2.5, 0)), 0.1)
-                doAttackOn(target)
-                S.statusText = "Nearest: " .. target.Name
-            end
-        else
-            local spawnPos = findEnemySpawnPos(S_questKey) or findQuestLocPos(S_questKey)
-            if spawnPos and (spawnPos - root.Position).Magnitude > 40 then
-                moveToCF(CFrame.new(spawnPos + Vector3.new(0, 15, 20)), 0.25)
-                S.statusText = "TP to Spawn: " .. S_questKey
-            else
-                S.statusText = "No enemies"
-            end
+            S.statusText = "No enemies, no spawn"
+            S.debugAction = "No spawn info"
         end
     end
 end
 
 local function chestTick()
     if not alive() then return end
-    if not throttle("chest", 0.3) then return end
+    if not throttle("chest", 0.35) then return end
     local root = hrp() if not root then return end
-    local best = nearestOf(getChests(), 800)
-    local p = best and getPartOf(best)
+    local best = nearestOf(getChests(), 1200)
+    local p = best and best.part
     if p then
-        moveToCF(p.CFrame + Vector3.new(0, 3, 0), 0.15)
+        root.CFrame = p.CFrame + Vector3.new(0, 3, 0)
         pcall(function()
             if firetouchinterest then
                 firetouchinterest(root, p, 0)
@@ -553,12 +596,12 @@ end
 
 local function berryTick()
     if not alive() then return end
-    if not throttle("berry", 0.3) then return end
+    if not throttle("berry", 0.35) then return end
     local root = hrp() if not root then return end
-    local best = nearestOf(getBerries(), 800)
-    local p = best and getPartOf(best)
+    local best = nearestOf(getBerries(), 1200)
+    local p = best and best.part
     if p then
-        moveToCF(p.CFrame + Vector3.new(0, 3, 0), 0.15)
+        root.CFrame = p.CFrame + Vector3.new(0, 3, 0)
         pcall(function()
             if firetouchinterest then
                 firetouchinterest(root, p, 0)
@@ -569,24 +612,21 @@ local function berryTick()
     end
 end
 
+local function findEnemyByName(name)
+    local low = tostring(name):lower()
+    for _, e in ipairs(getEnemies()) do
+        if e.Name:lower():find(low, 1, true) then return e end
+    end
+    return nil
+end
+
 local function boneTick()
     if not alive() then return end
-    if not throttle("bone", 0.35) then return end
-    local target = nil
-    for _, e in ipairs(getEnemies()) do
-        local en = e.Name:lower()
-        if en:find("reborn skeleton") or en:find("living zombie") or en:find("demonic soul") or en:find("posessed mummy") then
-            target = e
-            break
-        end
-    end
+    if not throttle("bone", 0.4) then return end
+    local target = findEnemyByName("Reborn Skeleton") or findEnemyByName("Living Zombie") or findEnemyByName("Demonic Soul") or findEnemyByName("Posessed Mummy")
     if target then
-        local er = getPartOf(target)
-        if er then
-            moveToCF(CFrame.new(er.Position + Vector3.new(0, 2.5, 0)), 0.1)
-            doAttackOn(target)
-            S.statusText = "Bone: " .. target.Name
-        end
+        attackEnemy(target)
+        S.statusText = "Bone: " .. target.Name
     else
         S.statusText = "Bone: waiting spawn"
     end
@@ -594,22 +634,11 @@ end
 
 local function eliteTick()
     if not alive() then return end
-    if not throttle("elite", 0.35) then return end
-    local target = nil
-    for _, e in ipairs(getEnemies()) do
-        local en = e.Name:lower()
-        if en:find("diablo") or en:find("deandre") or en:find("urban") then
-            target = e
-            break
-        end
-    end
+    if not throttle("elite", 0.4) then return end
+    local target = findEnemyByName("Diablo") or findEnemyByName("Deandre") or findEnemyByName("Urban")
     if target then
-        local er = getPartOf(target)
-        if er then
-            moveToCF(CFrame.new(er.Position + Vector3.new(0, 2.5, 0)), 0.1)
-            doAttackOn(target)
-            S.statusText = "Elite: " .. target.Name
-        end
+        attackEnemy(target)
+        S.statusText = "Elite: " .. target.Name
     else
         if throttle("elitequest", 2) then invokeComm("EliteHunter") end
         S.statusText = "Elite: waiting"
@@ -618,22 +647,11 @@ end
 
 local function cakeTick()
     if not alive() then return end
-    if not throttle("cake", 0.35) then return end
-    local target = nil
-    for _, e in ipairs(getEnemies()) do
-        local en = e.Name:lower()
-        if en:find("cake guard") or en:find("cookie crafter") or en:find("baking staff") or en:find("head baker") then
-            target = e
-            break
-        end
-    end
+    if not throttle("cake", 0.4) then return end
+    local target = findEnemyByName("Cake Guard") or findEnemyByName("Cookie Crafter") or findEnemyByName("Baking Staff") or findEnemyByName("Head Baker")
     if target then
-        local er = getPartOf(target)
-        if er then
-            moveToCF(CFrame.new(er.Position + Vector3.new(0, 2.5, 0)), 0.1)
-            doAttackOn(target)
-            S.statusText = "Cake: " .. target.Name
-        end
+        attackEnemy(target)
+        S.statusText = "Cake: " .. target.Name
     else
         if throttle("cakequest", 2) then invokeComm("CakePrinceSpawner") end
         S.statusText = "Cake: waiting"
@@ -642,18 +660,11 @@ end
 
 local function doughTick()
     if not alive() then return end
-    if not throttle("dough", 0.35) then return end
-    local target = nil
-    for _, e in ipairs(getEnemies()) do
-        if e.Name:lower():find("dough king") then target = e break end
-    end
+    if not throttle("dough", 0.4) then return end
+    local target = findEnemyByName("Dough King")
     if target then
-        local er = getPartOf(target)
-        if er then
-            moveToCF(CFrame.new(er.Position + Vector3.new(0, 2.5, 0)), 0.1)
-            doAttackOn(target)
-            S.statusText = "Dough King"
-        end
+        attackEnemy(target)
+        S.statusText = "Dough King"
     else
         S.statusText = "Dough King: not spawned"
     end
@@ -661,26 +672,18 @@ end
 
 local function materialTick()
     if not alive() then return end
-    if not throttle("material", 0.35) then return end
-    local low = tostring(S.materialName):lower()
-    local target = nil
-    for _, e in ipairs(getEnemies()) do
-        if e.Name:lower():find(low, 1, true) then target = e break end
-    end
+    if not throttle("material", 0.4) then return end
+    local target = findEnemyByName(S.materialName)
     if target then
-        local er = getPartOf(target)
-        if er then
-            moveToCF(CFrame.new(er.Position + Vector3.new(0, 2.5, 0)), 0.1)
-            doAttackOn(target)
-            S.statusText = "Material: " .. target.Name
-        end
+        attackEnemy(target)
+        S.statusText = "Material: " .. target.Name
     else
         S.statusText = "Material: " .. S.materialName .. " not found"
     end
 end
 
 local function statsTick()
-    if not throttle("stats", 0.25) then return end
+    if not throttle("stats", 0.3) then return end
     pcall(function() invokeComm("AddPoint", S.statName, S.statPoints) end)
 end
 
@@ -699,7 +702,7 @@ local function installSilentAim()
                 local args = {...}
                 if nm == "ShootGunEvent" and type(args[1]) == "Vector3" then
                     local t = nearestOf(getEnemies(), 500)
-                    local p = t and getPartOf(t)
+                    local p = t and t:FindFirstChild("HumanoidRootPart")
                     if p then
                         args[1] = p.Position
                         args[2] = {p}
@@ -750,7 +753,7 @@ local function espTick()
         for inst in pairs(S.espCache) do clearESP(inst) end
         return
     end
-    if not throttle("esp", 0.35) then return end
+    if not throttle("esp", 0.4) then return end
     local root = hrp()
     local myPos = root and root.Position
     if S.espPlayers then
@@ -892,28 +895,25 @@ local MoveTab = Window:CreateTab({ Name = "Movement", Icon = "move", Desc = "Spe
 local MiscTab = Window:CreateTab({ Name = "Misc", Icon = "settings", Desc = "Server hop, fullbright, anti-afk, stats, unload" })
 
 local FarmL = FarmTab:AddLeftGroupbox({ Name = "Auto Farm", Icon = "crosshair" })
-local FarmR = FarmTab:AddRightGroupbox({ Name = "Quest + Status", Icon = "list" })
+local FarmR = FarmTab:AddRightGroupbox({ Name = "Quest + Debug", Icon = "list" })
 
 FarmL:CreateToggle({ Name = "Auto Farm", Flag = "autofarm", CurrentValue = false, Callback = function(v)
     S.autoFarm = v
     setLoop("farm", v, RunService.Heartbeat, farmTick)
     if v then
         S.statusText = "Auto Farm Started"
+        print("[APEX] AutoFarm ON | quest=" .. S.questKey .. "#" .. S.questIdx)
     else
         S.statusText = "Idle"
     end
 end })
 
-FarmL:CreateDropdown({ Name = "Farm Mode", Options = { "Smart", "Nearest" }, CurrentOption = { "Smart" }, Callback = function(v)
-    S.farmMode = type(v) == "table" and v[1] or v
-end })
-
+FarmL:CreateDropdown({ Name = "Farm Mode", Options = { "Smart", "Quest", "Nearest" }, CurrentOption = { "Smart" }, Callback = function(v) S.farmMode = type(v) == "table" and v[1] or v end })
 FarmL:CreateToggle({ Name = "Auto Quest", Flag = "autoquest", CurrentValue = true, Callback = function(v) S.autoQuest = v end })
-FarmL:CreateToggle({ Name = "Skip Boss Quests", Flag = "skipboss", CurrentValue = false, Callback = function(v) S.skipBoss = v end })
-FarmL:CreateSlider({ Name = "Farm Range", Range = { 50, 1500 }, Increment = 25, Suffix = " studs", CurrentValue = 400, Callback = function(v) S.farmRange = v end })
-FarmL:CreateSlider({ Name = "Attack Delay", Range = { 0.02, 0.5 }, Increment = 0.02, Suffix = " s", CurrentValue = 0.08, Callback = function(v) S.attackDelay = v end })
+FarmL:CreateToggle({ Name = "Skip Boss", Flag = "skipboss", CurrentValue = false, Callback = function(v) S.skipBoss = v end })
+FarmL:CreateSlider({ Name = "Farm Range", Range = { 100, 2000 }, Increment = 25, Suffix = " studs", CurrentValue = 600, Callback = function(v) S.farmRange = v end })
+FarmL:CreateSlider({ Name = "Attack Delay", Range = { 0.02, 0.5 }, Increment = 0.01, Suffix = " s", CurrentValue = 0.09, Callback = function(v) S.attackDelay = v end })
 FarmL:CreateToggle({ Name = "Auto Buso Haki", Flag = "autobuso", CurrentValue = true, Callback = function(v) S.autoBuso = v end })
-
 FarmL:CreateToggle({ Name = "Auto Chest", Flag = "autochest", CurrentValue = false, Callback = function(v)
     S.autoChest = v
     setLoop("chest", v, RunService.Heartbeat, chestTick)
@@ -944,8 +944,10 @@ FarmL:CreateToggle({ Name = "Auto Material", Flag = "automaterial", CurrentValue
 end })
 FarmL:CreateDropdown({ Name = "Material", Options = { "Ectoplasm", "Conjured Cocoa", "Demonic Wisp", "Dragon Scale", "Mystic Droplet", "Magma Ore", "Fish Tail", "Leather", "Scrap Metal", "Gunpowder" }, CurrentOption = { "Ectoplasm" }, Callback = function(v) S.materialName = type(v) == "table" and v[1] or v end })
 
-FarmR:CreateLabel({ Text = "Sea Info", UpdateRate = 2, Update = function() return seaLabel .. " | Lv " .. tostring(level) .. " | Beli " .. tostring(getBeli()) end })
-FarmR:CreateLabel({ Text = "Status", UpdateRate = 0.5, Update = function() return S.statusText end })
+FarmR:CreateLabel({ Text = "Status", UpdateRate = 0.4, Update = function() return "Action: " .. S.debugAction end })
+FarmR:CreateLabel({ Text = "Quest Live", UpdateRate = 1, Update = function() return "Current: " .. S.debugQuest end })
+FarmR:CreateLabel({ Text = "Enemies", UpdateRate = 1, Update = function() return "Visible: " .. tostring(S.debugEnemies) end })
+FarmR:CreateLabel({ Text = "Progress", UpdateRate = 2, Update = function() return "Lv " .. tostring(level) .. " | " .. seaLabel .. " | " .. tostring(getBeli()) .. " Beli" end })
 
 local questLabels = {}
 for _, q in ipairs(currentQuests) do table.insert(questLabels, q.label) end
@@ -957,15 +959,24 @@ FarmR:CreateDropdown({ Name = "Quest", Options = questLabels, CurrentOption = { 
     for _, q in ipairs(currentQuests) do
         if q.label == chosen then
             bestQuest = q
-            S_questKey = q.key
-            S_questIdx = q.idx
+            S.questKey = q.key
+            S.questIdx = q.idx
+            print("[APEX] Quest set: " .. q.key .. " #" .. q.idx)
             return
         end
     end
 end })
 
-FarmR:CreateButton({ Name = "Start Selected Quest", Callback = function()
-    invokeComm("StartQuest", S_questKey, S_questIdx)
+FarmR:CreateButton({ Name = "Force Start Selected Quest", Callback = function()
+    local qPos = findQuestLocation(S.questKey)
+    if qPos then
+        teleportTo(CFrame.new(qPos + Vector3.new(0, 3, 0)))
+        task.wait(0.5)
+        invokeComm("StartQuest", S.questKey, S.questIdx)
+        Window:Notify({ Title = "Quest", Text = "Started " .. S.questKey .. " #" .. S.questIdx, Type = "Info" })
+    else
+        Window:Notify({ Title = "Quest", Text = "Location not found: " .. S.questKey, Type = "Warning" })
+    end
 end })
 
 FarmR:CreateButton({ Name = "Refresh Sea + Level", Callback = function()
@@ -975,21 +986,21 @@ FarmR:CreateButton({ Name = "Refresh Sea + Level", Callback = function()
     currentQuests = buildQuestListForSea(seaNum)
     bestQuest = findBestQuest(seaNum, level)
     if bestQuest then
-        S_questKey = bestQuest.key
-        S_questIdx = bestQuest.idx
+        S.questKey = bestQuest.key
+        S.questIdx = bestQuest.idx
     end
     Window:Notify({ Title = "Refreshed", Text = seaLabel .. " | Lv " .. tostring(level), Type = "Info" })
 end })
 
 local CombL = CombatTab:AddLeftGroupbox({ Name = "Attack", Icon = "zap" })
-local CombR = CombatTab:AddRightGroupbox({ Name = "Aim + Skills", Icon = "sword" })
+local CombR = CombatTab:AddRightGroupbox({ Name = "Aim + Bring", Icon = "sword" })
 
-CombL:CreateToggle({ Name = "Fast Attack", Flag = "fastatk", CurrentValue = false, Callback = function(v) S.fastAttack = v end })
+CombL:CreateToggle({ Name = "Fast Attack (no RegisterAttack)", Flag = "fastatk", CurrentValue = false, Callback = function(v) S.fastAttack = v end })
 CombL:CreateToggle({ Name = "Auto Buso", Flag = "autobuso2", CurrentValue = true, Callback = function(v) S.autoBuso = v end })
 CombL:CreateToggle({ Name = "Bring Mobs", Flag = "bringmobs", CurrentValue = false, Callback = function(v) S.bringMobs = v end })
 CombL:CreateSlider({ Name = "Bring Distance", Range = { 30, 400 }, Increment = 10, Suffix = " studs", CurrentValue = 120, Callback = function(v) S.bringDist = v end })
 
-CombR:CreateToggle({ Name = "Silent Aim", Flag = "silentaim", CurrentValue = false, Callback = function(v)
+CombR:CreateToggle({ Name = "Silent Aim (Guns)", Flag = "silentaim", CurrentValue = false, Callback = function(v)
     S.silentAim = v
     if v then installSilentAim() end
 end })
@@ -1007,30 +1018,14 @@ local locationLabels = {}
 local function rebuildLocations()
     table.clear(locationMap)
     table.clear(locationLabels)
-    local s1 = {
-        ["Starter Island"] = CFrame.new(1053,16,1518),
-        ["Jungle"] = CFrame.new(-1450,45,20),
-        ["Pirate Village"] = CFrame.new(-1150,45,380),
-        ["Desert"] = CFrame.new(-1100,20,-350),
-        ["Frozen Village"] = CFrame.new(-1250,15,-1100),
-        ["Marineford"] = CFrame.new(-2000,20,-4200),
-        ["Skylands"] = CFrame.new(-4800,400,-2500),
-        ["Prison"] = CFrame.new(4800,20,4200),
-        ["Colosseum"] = CFrame.new(-1550,25,-700),
-        ["Magma Village"] = CFrame.new(-5250,20,-750),
-        ["Fishman"] = CFrame.new(61100,21,1560),
-        ["Fountain City"] = CFrame.new(5200,20,4200),
-    }
-    for n, cf in pairs(s1) do locationMap[n] = cf table.insert(locationLabels, n) end
+    for n, cf in pairs(ISLANDS_S1) do locationMap[n] = cf table.insert(locationLabels, n) end
     local wo = workspace:FindFirstChild("_WorldOrigin")
     if wo then
         local locs = wo:FindFirstChild("Locations")
         if locs then
             for _, p in ipairs(locs:GetChildren()) do
                 if p.Name ~= "" and not locationMap[p.Name] then
-                    local pos = nil
-                    if p:IsA("BasePart") then pos = p.Position
-                    else local ok, piv = pcall(function() return p:GetPivot().Position end) if ok then pos = piv end end
+                    local pos = getPos(p)
                     if pos then
                         locationMap[p.Name] = CFrame.new(pos)
                         table.insert(locationLabels, p.Name)
@@ -1052,20 +1047,25 @@ TPL:CreateButton({ Name = "TP to Location", Callback = function()
 end })
 TPL:CreateButton({ Name = "Refresh Locations", Callback = function() rebuildLocations() end })
 
+TPR:CreateButton({ Name = "TP to Quest NPC (Current)", Callback = function()
+    local pos = findQuestLocation(S.questKey)
+    if pos then teleportTo(CFrame.new(pos + Vector3.new(0, 3, 0))) end
+end })
+TPR:CreateButton({ Name = "TP to Quest Spawn", Callback = function()
+    local pos = findEnemySpawnLocation(S.questKey, S.questIdx)
+    if pos then teleportTo(CFrame.new(pos + Vector3.new(0, 20, 20))) end
+end })
 TPR:CreateButton({ Name = "TP to Nearest Fruit", Callback = function()
     local best = nearestOf(getFruits(), 1e6)
-    local p = best and getPartOf(best)
-    if p then teleportTo(p.CFrame + Vector3.new(0, 3, 0)) end
+    if best and best.part then teleportTo(best.part.CFrame + Vector3.new(0, 3, 0)) end
 end })
 TPR:CreateButton({ Name = "TP to Nearest Chest", Callback = function()
     local best = nearestOf(getChests(), 1e6)
-    local p = best and getPartOf(best)
-    if p then teleportTo(p.CFrame + Vector3.new(0, 3, 0)) end
+    if best and best.part then teleportTo(best.part.CFrame + Vector3.new(0, 3, 0)) end
 end })
 TPR:CreateButton({ Name = "TP to Nearest Sea Beast", Callback = function()
     local best = nearestOf(getSeaBeasts(), 1e6)
-    local p = best and getPartOf(best)
-    if p then teleportTo(p.CFrame + Vector3.new(0, 10, 0)) end
+    if best and best.part then teleportTo(best.part.CFrame + Vector3.new(0, 10, 0)) end
 end })
 TPR:CreateButton({ Name = "Save Position", Callback = function()
     local r = hrp()
@@ -1147,7 +1147,7 @@ MR:CreateSlider({ Name = "Fly Speed", Range = { 20, 300 }, Increment = 5, Suffix
 
 local ML2 = MiscTab:AddLeftGroupbox({ Name = "Server", Icon = "globe" })
 ML2:CreateToggle({ Name = "Anti-AFK", Flag = "antiafk", CurrentValue = true, Callback = function(v) S.antiAfk = v end })
-ML2:CreateToggle({ Name = "Auto Rejoin on Kick", Flag = "autorejoin", CurrentValue = false, Callback = function(v) S.autoRejoin = v end })
+ML2:CreateToggle({ Name = "Auto Rejoin", Flag = "autorejoin", CurrentValue = false, Callback = function(v) S.autoRejoin = v end })
 ML2:CreateButton({ Name = "Rejoin Server", Callback = function() pcall(function() TS:Teleport(game.PlaceId, LP) end) end })
 ML2:CreateButton({ Name = "Server Hop", Callback = function() serverHop() end })
 
@@ -1185,7 +1185,7 @@ end))
 setLoop("bring", true, RunService.Heartbeat, function()
     if not S.bringMobs then return end
     local root = hrp() if not root then return end
-    if not throttle("bring", 0.15) then return end
+    if not throttle("bring", 0.2) then return end
     for _, e in ipairs(getEnemies()) do
         local er = e:FindFirstChild("HumanoidRootPart")
         if er and er.Parent then
@@ -1208,8 +1208,8 @@ task.spawn(function()
             currentQuests = buildQuestListForSea(seaNum)
             bestQuest = findBestQuest(seaNum, newLevel)
             if bestQuest then
-                S_questKey = bestQuest.key
-                S_questIdx = bestQuest.idx
+                S.questKey = bestQuest.key
+                S.questIdx = bestQuest.idx
             end
             Window:Notify({ Title = "Sea Changed", Text = seaLabel .. " | Lv " .. tostring(newLevel), Type = "Info" })
         end
@@ -1242,4 +1242,5 @@ _G.ApexHub_Cleanup = function()
     _G.ApexHub_Cleanup = nil
 end
 
-Window:Notify({ Title = "APEX BLOX FRUITS HUB", Text = seaLabel .. " | Lv " .. tostring(level) .. " | v1.1", Type = "Info" })
+print("[APEX HUB v2.0] Loaded | Sea=" .. seaLabel .. " | Lv=" .. tostring(level) .. " | Quest=" .. S.questKey .. "#" .. S.questIdx)
+Window:Notify({ Title = "APEX BLOX FRUITS", Text = seaLabel .. " | Lv " .. tostring(level) .. " | v2.0", Type = "Info" })

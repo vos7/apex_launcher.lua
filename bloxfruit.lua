@@ -1,4 +1,3 @@
-
 if _G.ApexBF_Cleanup then pcall(_G.ApexBF_Cleanup) end
 
 local Airflow = loadstring(game:HttpGet("https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau"))()
@@ -12,9 +11,6 @@ local Light = game:GetService("Lighting")
 local TS = game:GetService("TeleportService")
 local LP = Players.LocalPlayer
 
--- ============================================================================
--- OFFICIAL REDZ PATHS
--- ============================================================================
 local Remotes = RS:FindFirstChild("Remotes")
 local CommF = Remotes and Remotes:FindFirstChild("CommF_")
 local CommE = Remotes and Remotes:FindFirstChild("CommE")
@@ -26,14 +22,6 @@ local function invokeComm(...)
     return nil
 end
 
-local function fireCommE(...)
-    if not CommE then return end
-    pcall(function() CommE:FireServer(...) end)
-end
-
--- ============================================================================
--- SEA DATA (Sea 1, Sea 2, Sea 3)
--- ============================================================================
 local SEA_PLACE_IDS = {
     [2753915549] = 1,
     [4442272183] = 2,
@@ -44,35 +32,34 @@ local SEA_DATA = {
     [1] = {
         name = "First Sea",
         quests = {
-            {label = "Bandit [Lv 1]", quest = "BanditQuest1", level = 1, enemy = "Bandit"},
-            {label = "Monkey [Lv 5]", quest = "JungleQuest", level = 5, enemy = "Monkey"},
-            {label = "Pirate [Lv 10]", quest = "JungleQuest", level = 10, enemy = "Pirate"},
-            {label = "Brute [Lv 15]", quest = "JungleQuest", level = 15, enemy = "Brute"},
-            {label = "Desert Bandit [Lv 20]", quest = "DesertQuest", level = 20, enemy = "Desert Bandit"},
-            {label = "Desert Officer [Lv 30]", quest = "DesertQuest", level = 30, enemy = "Desert Officer"},
-            {label = "Snow Bandit [Lv 40]", quest = "SnowQuest", level = 40, enemy = "Snow Bandit"},
-            {label = "Snowman [Lv 50]", quest = "SnowQuest", level = 50, enemy = "Snowman"},
-            {label = "Marine [Lv 60]", quest = "MarineQuest2", level = 60, enemy = "Marine"},
-            {label = "Sky Bandit [Lv 75]", quest = "SkyQuest", level = 75, enemy = "Sky Bandit"},
-            {label = "Prisoner [Lv 100]", quest = "PrisonerQuest", level = 100, enemy = "Prisoner"},
-            {label = "Dangerous Prisoner [Lv 110]", quest = "PrisonerQuest", level = 110, enemy = "Dangerous Prisoner"},
-            {label = "Toga Warrior [Lv 120]", quest = "ColosseumQuest", level = 120, enemy = "Toga Warrior"},
-            {label = "Gladiator [Lv 130]", quest = "ColosseumQuest", level = 130, enemy = "Gladiator"},
-            {label = "Military Soldier [Lv 140]", quest = "MagmaQuest", level = 140, enemy = "Military Soldier"},
-            {label = "Military Spy [Lv 150]", quest = "MagmaQuest", level = 150, enemy = "Military Spy"},
-            {label = "Fishman Warrior [Lv 160]", quest = "FishmanQuest", level = 160, enemy = "Fishman Warrior"},
-            {label = "Fishman Commando [Lv 170]", quest = "FishmanQuest", level = 170, enemy = "Fishman Commando"},
-            {label = "God's Guard [Lv 180]", quest = "GodsQuest", level = 180, enemy = "God's Guard"},
-            {label = "Shanda [Lv 190]", quest = "SkyExp1Quest", level = 190, enemy = "Shanda"},
-            {label = "Royal Squad [Lv 210]", quest = "SkyExp2Quest", level = 210, enemy = "Royal Squad"},
-            {label = "Royal Guard [Lv 220]", quest = "SkyExp2Quest", level = 220, enemy = "Royal Guard"},
-            {label = "Fighter [Lv 230]", quest = "FountainQuest", level = 230, enemy = "Fighter"},
-            {label = "Thunder God [Lv 250]", quest = "FountainQuest", level = 250, enemy = "Thunder God"},
-            {label = "Cyborg [Lv 260]", quest = "FountainQuest", level = 260, enemy = "Cyborg"},
+            {label = "Bandit Lv 1", quest = "BanditQuest1", level = 1, enemy = "Bandit"},
+            {label = "Monkey Lv 5", quest = "JungleQuest", level = 5, enemy = "Monkey"},
+            {label = "Pirate Lv 10", quest = "JungleQuest", level = 10, enemy = "Pirate"},
+            {label = "Brute Lv 15", quest = "JungleQuest", level = 15, enemy = "Brute"},
+            {label = "Desert Bandit Lv 20", quest = "DesertQuest", level = 20, enemy = "Desert Bandit"},
+            {label = "Desert Officer Lv 30", quest = "DesertQuest", level = 30, enemy = "Desert Officer"},
+            {label = "Snow Bandit Lv 40", quest = "SnowQuest", level = 40, enemy = "Snow Bandit"},
+            {label = "Snowman Lv 50", quest = "SnowQuest", level = 50, enemy = "Snowman"},
+            {label = "Marine Lv 60", quest = "MarineQuest2", level = 60, enemy = "Marine"},
+            {label = "Sky Bandit Lv 75", quest = "SkyQuest", level = 75, enemy = "Sky Bandit"},
+            {label = "Prisoner Lv 100", quest = "PrisonerQuest", level = 100, enemy = "Prisoner"},
+            {label = "Dangerous Prisoner Lv 110", quest = "PrisonerQuest", level = 110, enemy = "Dangerous Prisoner"},
+            {label = "Toga Warrior Lv 120", quest = "ColosseumQuest", level = 120, enemy = "Toga Warrior"},
+            {label = "Gladiator Lv 130", quest = "ColosseumQuest", level = 130, enemy = "Gladiator"},
+            {label = "Military Soldier Lv 140", quest = "MagmaQuest", level = 140, enemy = "Military Soldier"},
+            {label = "Military Spy Lv 150", quest = "MagmaQuest", level = 150, enemy = "Military Spy"},
+            {label = "Fishman Warrior Lv 160", quest = "FishmanQuest", level = 160, enemy = "Fishman Warrior"},
+            {label = "Fishman Commando Lv 170", quest = "FishmanQuest", level = 170, enemy = "Fishman Commando"},
+            {label = "Gods Guard Lv 180", quest = "GodsQuest", level = 180, enemy = "Gods Guard"},
+            {label = "Shanda Lv 190", quest = "SkyExp1Quest", level = 190, enemy = "Shanda"},
+            {label = "Royal Squad Lv 210", quest = "SkyExp2Quest", level = 210, enemy = "Royal Squad"},
+            {label = "Royal Guard Lv 220", quest = "SkyExp2Quest", level = 220, enemy = "Royal Guard"},
+            {label = "Fighter Lv 230", quest = "FountainQuest", level = 230, enemy = "Fighter"},
+            {label = "Thunder God Lv 250", quest = "FountainQuest", level = 250, enemy = "Thunder God"},
+            {label = "Cyborg Lv 260", quest = "FountainQuest", level = 260, enemy = "Cyborg"},
         },
         islands = {
             ["Starter Island"] = CFrame.new(1053, 16, 1518),
-            ["Bandit"] = CFrame.new(-1444, 45, 18),
             ["Jungle"] = CFrame.new(-1450, 45, 20),
             ["Pirate Village"] = CFrame.new(-1150, 45, 380),
             ["Desert"] = CFrame.new(-1100, 20, -350),
@@ -89,18 +76,18 @@ local SEA_DATA = {
     [2] = {
         name = "Second Sea",
         quests = {
-            {label = "Raider [Lv 1]", quest = "Area1Quest", level = 1, enemy = "Raider"},
-            {label = "Mercenary [Lv 15]", quest = "Area1Quest", level = 15, enemy = "Mercenary"},
-            {label = "Raider [Lv 30]", quest = "Area2Quest", level = 30, enemy = "Raider"},
-            {label = "Mercenary [Lv 40]", quest = "Area2Quest", level = 40, enemy = "Mercenary"},
-            {label = "Raider [Lv 45]", quest = "Area3Quest", level = 45, enemy = "Raider"},
-            {label = "Mercenary [Lv 60]", quest = "Area3Quest", level = 60, enemy = "Mercenary"},
-            {label = "Raider [Lv 75]", quest = "Area4Quest", level = 75, enemy = "Raider"},
-            {label = "Mercenary [Lv 90]", quest = "Area4Quest", level = 90, enemy = "Mercenary"},
-            {label = "Raider [Lv 105]", quest = "Area5Quest", level = 105, enemy = "Raider"},
-            {label = "Mercenary [Lv 120]", quest = "Area5Quest", level = 120, enemy = "Mercenary"},
-            {label = "Raider [Lv 135]", quest = "Area6Quest", level = 135, enemy = "Raider"},
-            {label = "Mercenary [Lv 150]", quest = "Area6Quest", level = 150, enemy = "Mercenary"},
+            {label = "Raider Lv 1", quest = "Area1Quest", level = 1, enemy = "Raider"},
+            {label = "Mercenary Lv 15", quest = "Area1Quest", level = 15, enemy = "Mercenary"},
+            {label = "Raider Lv 30", quest = "Area2Quest", level = 30, enemy = "Raider"},
+            {label = "Mercenary Lv 40", quest = "Area2Quest", level = 40, enemy = "Mercenary"},
+            {label = "Raider Lv 45", quest = "Area3Quest", level = 45, enemy = "Raider"},
+            {label = "Mercenary Lv 60", quest = "Area3Quest", level = 60, enemy = "Mercenary"},
+            {label = "Raider Lv 75", quest = "Area4Quest", level = 75, enemy = "Raider"},
+            {label = "Mercenary Lv 90", quest = "Area4Quest", level = 90, enemy = "Mercenary"},
+            {label = "Raider Lv 105", quest = "Area5Quest", level = 105, enemy = "Raider"},
+            {label = "Mercenary Lv 120", quest = "Area5Quest", level = 120, enemy = "Mercenary"},
+            {label = "Raider Lv 135", quest = "Area6Quest", level = 135, enemy = "Raider"},
+            {label = "Mercenary Lv 150", quest = "Area6Quest", level = 150, enemy = "Mercenary"},
         },
         islands = {
             ["Kingdom of Rose"] = CFrame.new(-100, 20, -200),
@@ -112,22 +99,15 @@ local SEA_DATA = {
             ["Cursed Ship"] = CFrame.new(100, 20, 1000),
             ["Ice Castle"] = CFrame.new(100, 100, 1000),
             ["Forgotten Island"] = CFrame.new(100, 20, 2000),
-            ["Usopp Island"] = CFrame.new(100, 20, 2000),
-            ["Waterfall City"] = CFrame.new(100, 20, 2000),
         },
     },
     [3] = {
         name = "Third Sea",
         quests = {
-            {label = "Pirate [Lv 1500]", quest = "PortTownQuest", level = 1500, enemy = "Pirate"},
-            {label = "Soldier [Lv 1625]", quest = "PortTownQuest", level = 1625, enemy = "Soldier"},
-            {label = "Raider [Lv 1650]", quest = "PortTownQuest", level = 1650, enemy = "Raider"},
-            {label = "Mercenary [Lv 1675]", quest = "PortTownQuest", level = 1675, enemy = "Mercenary"},
-            {label = "Raider [Lv 1700]", quest = "PortTownQuest", level = 1700, enemy = "Raider"},
-            {label = "Mercenary [Lv 1725]", quest = "PortTownQuest", level = 1725, enemy = "Mercenary"},
-            {label = "Raider [Lv 1750]", quest = "PortTownQuest", level = 1750, enemy = "Raider"},
-            {label = "Mercenary [Lv 1775]", quest = "PortTownQuest", level = 1775, enemy = "Mercenary"},
-            {label = "Raider [Lv 1800]", quest = "PortTownQuest", level = 1800, enemy = "Raider"},
+            {label = "Pirate Lv 1500", quest = "PortTownQuest", level = 1500, enemy = "Pirate"},
+            {label = "Soldier Lv 1625", quest = "PortTownQuest", level = 1625, enemy = "Soldier"},
+            {label = "Raider Lv 1650", quest = "PortTownQuest", level = 1650, enemy = "Raider"},
+            {label = "Mercenary Lv 1675", quest = "PortTownQuest", level = 1675, enemy = "Mercenary"},
         },
         islands = {
             ["Port Town"] = CFrame.new(-100, 20, -200),
@@ -142,9 +122,6 @@ local SEA_DATA = {
     },
 }
 
--- ============================================================================
--- AUTO SEA DETECTION
--- ============================================================================
 local function detectSea()
     local pid = tonumber(game.PlaceId)
     if pid and SEA_PLACE_IDS[pid] then
@@ -158,12 +135,6 @@ local function detectSea()
     end
     if workspace:FindFirstChild("Starter Island") or workspace:FindFirstChild("Jungle") or workspace:FindFirstChild("Marineford") then
         return 1, "Workspace"
-    end
-    local map = workspace:FindFirstChild("Map")
-    if map then
-        if map:FindFirstChild("Port Town") or map:FindFirstChild("Hydra Island") then return 3, "Map" end
-        if map:FindFirstChild("Cafe") or map:FindFirstChild("Kingdom of Rose") then return 2, "Map" end
-        if map:FindFirstChild("Starter Island") or map:FindFirstChild("Jungle") then return 1, "Map" end
     end
     return 1, "Default"
 end
@@ -183,7 +154,6 @@ local currentSeaNum, seaDetectReason = detectSea()
 local currentSea = SEA_DATA[currentSeaNum] or SEA_DATA[1]
 local playerLevel = getPlayerLevel()
 
--- Auto-select best quest for current level
 local bestQuest = currentSea.quests[1]
 for _, q in ipairs(currentSea.quests) do
     if playerLevel >= q.level then
@@ -191,9 +161,6 @@ for _, q in ipairs(currentSea.quests) do
     end
 end
 
--- ============================================================================
--- STATE
--- ============================================================================
 local S = {
     autoFarm = false,
     autoQuest = false,
@@ -242,9 +209,6 @@ local function setLoop(name, on, ev, fn)
     elseif not on and S.loops[name] then S.loops[name]:Disconnect() S.loops[name] = nil end
 end
 
--- ============================================================================
--- FINDERS (Official Redz Paths)
--- ============================================================================
 local function getEnemies()
     local list, seen = {}, {}
     local enemiesFolder = workspace:FindFirstChild("Enemies")
@@ -259,7 +223,6 @@ local function getEnemies()
         end
         return list
     end
-    -- fallback
     local chars = workspace:FindFirstChild("Characters")
     if chars then
         for _, m in ipairs(chars:GetChildren()) do
@@ -350,9 +313,6 @@ local function findNearest(list, getPart, maxDist)
     return best, bd
 end
 
--- ============================================================================
--- FARM ACTIONS
--- ============================================================================
 local function equipBestWeapon()
     local c = char() if not c then return nil end
     local tool = c:FindFirstChildOfClass("Tool")
@@ -391,9 +351,6 @@ local function doAttack()
     end)
 end
 
--- ============================================================================
--- ESP
--- ============================================================================
 local function clearESPFor(inst)
     local items = S.espCache[inst]
     if items then
@@ -475,9 +432,6 @@ local function espTick()
     end
 end
 
--- ============================================================================
--- SAFE STARTUP
--- ============================================================================
 task.spawn(function()
     task.wait(1)
     local h, r = hum(), hrp()
@@ -496,12 +450,9 @@ task.spawn(function()
     end
 end)
 
--- ============================================================================
--- WINDOW / TABS
--- ============================================================================
 local Window = Airflow:CreateWindow({
     Name = "APEX BLOX FRUITS",
-    LoadingSubtitle = LP.Name .. " | " .. currentSea.name .. " | Lv " .. playerLevel,
+    LoadingSubtitle = LP.Name .. " | " .. currentSea.name .. " | Lv " .. tostring(playerLevel),
     Icon = "anchor",
     ToggleUIKeybind = "RightShift",
     ConfigurationSaving = { Enabled = false },
@@ -515,9 +466,6 @@ local ESPTab = Window:CreateTab({ Name = "ESP", Icon = "eye", Desc = "Players, e
 local MoveTab = Window:CreateTab({ Name = "Move", Icon = "move", Desc = "Speed, fly, noclip" })
 local MiscTab = Window:CreateTab({ Name = "Misc", Icon = "settings", Desc = "Haki, server, anti-afk" })
 
--- ============================================================================
--- FARM TAB
--- ============================================================================
 local FBox1 = FarmTab:AddLeftGroupbox({ Name = "Auto Farm", Icon = "crosshair" })
 local FBox2 = FarmTab:AddRightGroupbox({ Name = "Quest + Extras", Icon = "list" })
 
@@ -601,7 +549,7 @@ FBox1:CreateToggle({
 })
 
 FBox1:CreateToggle({
-    Name = "Auto Haki (Buso)",
+    Name = "Auto Haki",
     Flag = "autohaki",
     CurrentValue = false,
     Callback = function(v)
@@ -623,7 +571,7 @@ FBox1:CreateToggle({
 })
 
 FBox2:CreateToggle({
-    Name = "Auto Quest (Current Sea)",
+    Name = "Auto Quest",
     Flag = "autoquest",
     CurrentValue = false,
     Callback = function(v)
@@ -644,7 +592,6 @@ FBox2:CreateToggle({
     end,
 })
 
--- Build quest options for all seas with current sea highlighted
 local questOptions = {}
 for seaNum = 1, 3 do
     local sd = SEA_DATA[seaNum]
@@ -715,9 +662,6 @@ FBox2:CreateToggle({
     end,
 })
 
--- ============================================================================
--- STATS TAB
--- ============================================================================
 local StBox = StatsTab:AddLeftGroupbox({ Name = "Auto Allocate", Icon = "bar-chart" })
 StBox:CreateToggle({
     Name = "Auto Allocate Points",
@@ -755,10 +699,7 @@ StBox:CreateButton({
     Callback = function() invokeComm("AddPoint", S.statKey, 1) end,
 })
 
--- ============================================================================
--- TELEPORT TAB
--- ============================================================================
-local TP1 = TPTab:AddLeftGroupbox({ Name = "Islands (All Seas)", Icon = "map-pin" })
+local TP1 = TPTab:AddLeftGroupbox({ Name = "Islands", Icon = "map-pin" })
 local TP2 = TPTab:AddRightGroupbox({ Name = "Dynamic TP", Icon = "target" })
 
 local function tpCFrame(cf, name)
@@ -769,7 +710,6 @@ local function tpCFrame(cf, name)
     end
 end
 
--- Build all islands list across seas, default to current sea first island
 local islandOptions = {}
 local defaultIslandLabel = nil
 for seaNum = 1, 3 do
@@ -805,7 +745,7 @@ TP1:CreateButton({
             local sd = SEA_DATA[seaNum]
             for n, cf in pairs(sd.islands) do
                 if ("[Sea " .. seaNum .. "] " .. n) == selectedIslandLabel then
-                    tpCFrame(cf, n .. " (Sea " .. seaNum .. ")")
+                    tpCFrame(cf, n .. " Sea " .. seaNum)
                     return
                 end
             end
@@ -859,7 +799,7 @@ TP2:CreateButton({
 })
 
 TP2:CreateButton({
-    Name = "Save Current Position",
+    Name = "Save Position",
     Callback = function()
         local root = hrp()
         if root then
@@ -880,9 +820,6 @@ TP2:CreateButton({
     end,
 })
 
--- ============================================================================
--- ESP TAB
--- ============================================================================
 local EBox = ESPTab:AddLeftGroupbox({ Name = "ESP Targets", Icon = "eye" })
 local EBox2 = ESPTab:AddRightGroupbox({ Name = "World", Icon = "sun" })
 
@@ -908,9 +845,6 @@ EBox2:CreateToggle({
     end,
 })
 
--- ============================================================================
--- MOVE TAB
--- ============================================================================
 local M1 = MoveTab:AddLeftGroupbox({ Name = "Speed / Jump", Icon = "move" })
 local M2 = MoveTab:AddRightGroupbox({ Name = "Fly / Noclip", Icon = "wind" })
 
@@ -1029,9 +963,6 @@ M2:CreateSlider({
     Callback = function(v) S.flySpd = v end,
 })
 
--- ============================================================================
--- MISC TAB
--- ============================================================================
 local Misc1 = MiscTab:AddLeftGroupbox({ Name = "Server", Icon = "globe" })
 Misc1:CreateToggle({
     Name = "Anti-AFK",
@@ -1050,9 +981,6 @@ Misc1:CreateButton({
     end,
 })
 
--- ============================================================================
--- EVENTS + LOOPS
--- ============================================================================
 addConn(UIS.JumpRequest:Connect(function()
     if S.infJump then
         local h = hum()
@@ -1086,9 +1014,6 @@ setLoop("espLoop", true, RunService.Heartbeat, function()
     pcall(espTick)
 end)
 
--- ============================================================================
--- CLEANUP
--- ============================================================================
 _G.ApexBF_Cleanup = function()
     S.autoFarm = false S.autoQuest = false S.autoChest = false
     S.fastAttack = false S.autoHaki = false S.autoStats = false
@@ -1119,14 +1044,13 @@ _G.ApexBF_Cleanup = function()
     _G.ApexBF_Cleanup = nil
 end
 
--- Notify user about auto-detected sea and quest
 Window:Notify({
     Title = "Sea Detected",
-    Text = currentSea.name .. " (" .. seaDetectReason .. ") | Lv " .. tostring(playerLevel) .. " | Quest: " .. bestQuest.label,
+    Text = currentSea.name .. " (" .. seaDetectReason .. ") | Lv " .. tostring(playerLevel) .. " | " .. bestQuest.label,
     Type = "Info",
 })
 Window:Notify({
-    Title = "APEX BLOX FRUITS v2",
+    Title = "APEX BLOX FRUITS",
     Text = "Loaded - " .. LP.Name,
     Type = "Info",
 })

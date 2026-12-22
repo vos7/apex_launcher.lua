@@ -99,7 +99,7 @@ local Config = {
     ResignMinMoves = 12,
     RandomDelay = false, SoundOnTurn = false,
     OpeningBook = true, ShowBestArrow = false, ShowSecondArrow = false,
-    AntiAFK = true, DebugRematch = true,
+    AntiAFK = true, DebugButtons = false,
 }
 
 local Bot = {
@@ -160,7 +160,6 @@ local function saveConfigFile()
             RandomDelay = Config.RandomDelay, SoundOnTurn = Config.SoundOnTurn,
             OpeningBook = Config.OpeningBook, ShowBestArrow = Config.ShowBestArrow,
             ShowSecondArrow = Config.ShowSecondArrow, AntiAFK = Config.AntiAFK,
-            DebugRematch = Config.DebugRematch,
         }))
     end)
 end
@@ -400,17 +399,22 @@ end
 
 local function clickGuiButton(btn)
     if not isButtonVisible(btn) then return false end
+
     if type(firesignal) == "function" then
-        for _, evtName in ipairs({"Activated", "MouseButton1Down", "MouseButton1Click"}) do
+        for _, evtName in ipairs({"Activated", "MouseButton1Down", "MouseButton1Click", "InputBegan"}) do
             local evt = btn[evtName]
             if evt then
                 local ok = pcall(firesignal, evt)
-                if ok then return true end
+                if ok then
+                    print("[APEX Chess] firesignal." .. evtName .. " -> " .. btn:GetFullName())
+                    return true
+                end
             end
         end
     end
+
     if type(getconnections) == "function" then
-        for _, evtName in ipairs({"Activated", "MouseButton1Down", "MouseButton1Click"}) do
+        for _, evtName in ipairs({"Activated", "MouseButton1Down", "MouseButton1Click", "InputBegan"}) do
             local evt = btn[evtName]
             if evt then
                 local ok, conns = pcall(function() return getconnections(evt) end)
@@ -418,6 +422,7 @@ local function clickGuiButton(btn)
                     for _, c in pairs(conns) do
                         if c and c.Fire then
                             pcall(function() c:Fire() end)
+                            print("[APEX Chess] connection -> " .. btn:GetFullName())
                             return true
                         end
                     end
@@ -425,17 +430,19 @@ local function clickGuiButton(btn)
             end
         end
     end
+
     pcall(function()
         local pos = btn.AbsolutePosition + btn.AbsoluteSize / 2
         if IS_MOBILE then
             VirtualInputManager:SendTouchEvent(1, Enum.UserInputState.Begin, pos.X, pos.Y)
-            task.wait(0.05)
+            task.wait(0.06)
             VirtualInputManager:SendTouchEvent(1, Enum.UserInputState.End, pos.X, pos.Y)
         else
             VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1)
-            task.wait(0.05)
+            task.wait(0.06)
             VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1)
         end
+        print("[APEX Chess] VirtualInput -> " .. btn:GetFullName() .. " @ " .. math.floor(pos.X) .. "," .. math.floor(pos.Y))
     end)
     return true
 end
@@ -447,6 +454,65 @@ local function findButtonByPath(pg, path)
     end
     if cur and cur:IsA("GuiButton") then return cur end
     return nil
+end
+
+local function findClickableByKeywords(ui, keywords)
+    if not ui then return nil end
+    for _, d in ipairs(ui:GetDescendants()) do
+        if (d:IsA("TextLabel") or d:IsA("TextButton")) and isButtonVisible(d) then
+            local txt = ""
+            pcall(function() txt = (d.Text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "") end)
+            if txt ~= "" then
+                for _, kw in ipairs(keywords) do
+                    if txt == kw or txt:find(kw, 1, true) then
+                        local cur = d
+                        for _ = 1, 5 do
+                            if cur:IsA("GuiButton") and isButtonVisible(cur) then
+                                return cur, txt
+                            end
+                            cur = cur.Parent
+                            if not cur then break end
+                        end
+                        if d:IsA("GuiButton") then return d, txt end
+                    end
+                end
+            end
+        end
+        if d:IsA("GuiButton") and isButtonVisible(d) then
+            local nm = ""
+            pcall(function() nm = (d.Name or ""):lower() end)
+            for _, kw in ipairs(keywords) do
+                if nm == kw or nm:find(kw, 1, true) then
+                    return d, nm
+                end
+            end
+        end
+    end
+    return nil, nil
+end
+
+local function dumpLobbyButtons()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return end
+    local ui = pg:FindFirstChild("ChessUI")
+    if not ui then return end
+    local list = {}
+    for _, d in ipairs(ui:GetDescendants()) do
+        if (d:IsA("GuiButton") or d:IsA("TextLabel")) and isButtonVisible(d) then
+            local txt = ""
+            local nm = ""
+            pcall(function()
+                txt = d.Text or ""
+                nm = d.Name or ""
+            end)
+            if txt ~= "" or d:IsA("GuiButton") then
+                table.insert(list, nm .. "[" .. txt .. "]")
+            end
+        end
+    end
+    if #list > 0 then
+        print("[APEX Chess] UI: " .. table.concat(list, ", "))
+    end
 end
 
 local function tryClickRematch()
@@ -464,38 +530,12 @@ local function tryClickRematch()
             if clickGuiButton(btn) then return true end
         end
     end
-    for _, d in ipairs(pg:GetDescendants()) do
-        if d:IsA("GuiButton") and isButtonVisible(d) then
-            local txt = ""
-            pcall(function() txt = (d.Text or ""):lower() end)
-            if txt:find("new game") or txt:find("rematch") or txt:find("play again") then
-                if clickGuiButton(d) then return true end
-            end
-        end
+    local ui = pg:FindFirstChild("ChessUI")
+    local btn = findClickableByKeywords(ui, {"new game", "rematch", "play again"})
+    if btn then
+        if clickGuiButton(btn) then return true end
     end
     return false
-end
-
-local function dumpLobbyButtons()
-    local pg = LocalPlayer:FindFirstChild("PlayerGui")
-    if not pg then return end
-    local ui = pg:FindFirstChild("ChessUI")
-    if not ui then return end
-    local list = {}
-    for _, d in ipairs(ui:GetDescendants()) do
-        if d:IsA("GuiButton") and isButtonVisible(d) then
-            local txt = ""
-            local nm = ""
-            pcall(function()
-                txt = d.Text or ""
-                nm = d.Name or ""
-            end)
-            table.insert(list, nm .. "[" .. txt .. "]")
-        end
-    end
-    if #list > 0 then
-        print("[APEX Chess] Lobby buttons: " .. table.concat(list, ", "))
-    end
 end
 
 local function tryClickPlay()
@@ -513,27 +553,27 @@ local function tryClickPlay()
     for _, path in ipairs(paths) do
         local btn = findButtonByPath(pg, path)
         if btn and isButtonVisible(btn) then
-            if clickGuiButton(btn) then
-                print("[APEX Chess] Play via path: " .. table.concat(path, "."))
-                return true
-            end
+            if clickGuiButton(btn) then return true end
+        end
+    end
+
+    local btn, matched = findClickableByKeywords(ui, {"+ new", "+new", "new", "play", "start", "find match", "search", "quick match"})
+    if btn then
+        print("[APEX Chess] Found lobby button by text: '" .. tostring(matched) .. "'")
+        if clickGuiButton(btn) then
+            return true
         end
     end
 
     for _, d in ipairs(ui:GetDescendants()) do
         if d:IsA("GuiButton") and isButtonVisible(d) then
-            local txt = ""
-            local nm = ""
-            pcall(function()
-                txt = (d.Text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
-                nm = (d.Name or ""):lower()
-            end)
-            if txt == "+ new" or txt == "+new" or txt == "new" or txt == "play" or txt == "start"
-                or txt:find("^%+%s*new") or txt:find("^play") or txt:find("^start") or txt:find("find match")
-                or nm == "play" or nm == "new" or nm == "newbutton" or nm == "playbutton" or nm == "findmatch" then
-                if clickGuiButton(d) then
-                    print("[APEX Chess] Play via text: '" .. txt .. "' name: '" .. nm .. "'")
-                    return true
+            local pos = d.AbsolutePosition
+            local size = d.AbsoluteSize
+            if size.X >= 80 and size.Y >= 30 and pos.X < 400 then
+                local btnText = ""
+                pcall(function() btnText = (d.Text or ""):lower() end)
+                if btnText:find("new") or btnText:find("play") or btnText:find("+") then
+                    if clickGuiButton(d) then return true end
                 end
             end
         end
@@ -547,37 +587,15 @@ local function tryClickModeButton()
     local ui = pg:FindFirstChild("ChessUI")
     if not ui then return false end
 
-    local botKeywords = {"bot", "computer", "practice", "offline", "ai", "2200", "challenge"}
-    for _, kw in ipairs(botKeywords) do
-        for _, d in ipairs(ui:GetDescendants()) do
-            if d:IsA("GuiButton") and isButtonVisible(d) then
-                local txt = ""
-                local nm = ""
-                pcall(function()
-                    txt = (d.Text or ""):lower()
-                    nm = (d.Name or ""):lower()
-                end)
-                if txt:find(kw, 1, true) or nm:find(kw, 1, true) then
-                    if clickGuiButton(d) then
-                        print("[APEX Chess] Mode clicked: '" .. txt .. "' (" .. kw .. ")")
-                        return true
-                    end
-                end
-            end
-        end
+    local btn, matched = findClickableByKeywords(ui, {"bot", "computer", "practice", "offline", "ai", "challenge"})
+    if btn then
+        print("[APEX Chess] Mode click: '" .. tostring(matched) .. "'")
+        if clickGuiButton(btn) then return true end
     end
-
-    for _, d in ipairs(ui:GetDescendants()) do
-        if d:IsA("GuiButton") and isButtonVisible(d) then
-            local txt = ""
-            pcall(function() txt = (d.Text or ""):lower() end)
-            if txt:find("online") or txt:find("matchmaking") or txt:find("public") or txt:find("ranked") then
-                if clickGuiButton(d) then
-                    print("[APEX Chess] Mode clicked: '" .. txt .. "' (online)")
-                    return true
-                end
-            end
-        end
+    btn, matched = findClickableByKeywords(ui, {"online", "matchmaking", "public", "ranked", "casual"})
+    if btn then
+        print("[APEX Chess] Mode click: '" .. tostring(matched) .. "'")
+        if clickGuiButton(btn) then return true end
     end
     return false
 end
@@ -585,15 +603,11 @@ end
 local function tryClickResign()
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     if not pg then return false end
-    for _, d in ipairs(pg:GetDescendants()) do
-        if d:IsA("GuiButton") and isButtonVisible(d) then
-            local txt = ""
-            pcall(function() txt = (d.Text or ""):lower() end)
-            if txt:find("resign") or txt:find("surrender") or txt:find("forfeit") then
-                clickGuiButton(d)
-                return true
-            end
-        end
+    local ui = pg:FindFirstChild("ChessUI")
+    local btn = findClickableByKeywords(ui, {"resign", "surrender", "forfeit"})
+    if btn then
+        clickGuiButton(btn)
+        return true
     end
     return false
 end
@@ -604,10 +618,10 @@ local function isSearchingState()
     local ui = pg:FindFirstChild("ChessUI")
     if not ui then return false end
     for _, d in ipairs(ui:GetDescendants()) do
-        if d:IsA("TextLabel") and d.Visible then
+        if d:IsA("TextLabel") and isButtonVisible(d) then
             local txt = ""
             pcall(function() txt = (d.Text or ""):lower() end)
-            if txt:find("searching") or txt:find("waiting for") or txt:find("finding") then
+            if txt:find("searching") or txt:find("waiting for") or txt:find("finding match") then
                 return true
             end
         end
@@ -624,7 +638,7 @@ local function isInMenuState()
         if d:IsA("GuiButton") and isButtonVisible(d) then
             local txt = ""
             pcall(function() txt = (d.Text or ""):lower() end)
-            if txt:find("bot") or txt:find("online") or txt:find("practice") or txt:find("2200") then
+            if txt:find("bot") or txt:find("online") or txt:find("practice") or txt:find("ranked") or txt:find("casual") then
                 return true
             end
         end
@@ -797,7 +811,7 @@ loadConfigFile()
 
 local Window = Airflow:CreateWindow({
     Name = "APEX CHESS",
-    LoadingSubtitle = "RoChess v11",
+    LoadingSubtitle = "RoChess v12",
     Icon = "crown",
     ToggleUIKeybind = "RightShift",
     ConfigurationSaving = { Enabled = false },
@@ -819,7 +833,7 @@ end
 
 local AutoPlayAgainToggle = AutoBox:CreateToggle({
     Name = "AUTO PLAY AGAIN",
-    Desc = "Auto Play + Auto Rematch + Auto Start",
+    Desc = "Auto Play + Auto Rematch + Auto Start + Auto Match",
     Flag = "ChessAutoPlayAgain",
     CurrentValue = Config.AutoPlayAgain,
     Callback = function(on)
@@ -828,9 +842,11 @@ local AutoPlayAgainToggle = AutoBox:CreateToggle({
             Config.AutoPlay = true
             Config.AutoRematch = true
             Config.AutoStart = true
+            Config.AutoMatchLoop = true
             trySetToggle(_G.ApexChess_AutoPlayToggle, true)
             trySetToggle(_G.ApexChess_AutoRematchToggle, true)
             trySetToggle(_G.ApexChess_AutoStartToggle, true)
+            trySetToggle(_G.ApexChess_AutoLoopToggle, true)
             Bot.lastAttempt = 0
             Bot.lastFailFen = nil
             Bot.best = nil
@@ -840,26 +856,24 @@ local AutoPlayAgainToggle = AutoBox:CreateToggle({
     end,
 })
 
-AutoBox:CreateToggle({
+local AutoLoopToggle = AutoBox:CreateToggle({
     Name = "Auto Match Loop",
-    Desc = "From lobby, click New/Play every LoopDelay",
+    Desc = "Auto click + New in lobby",
     Flag = "ChessAutoMatchLoop",
     CurrentValue = Config.AutoMatchLoop,
     Callback = function(on)
         Config.AutoMatchLoop = on
         if on then
-            Config.AutoPlayAgain = true
             Config.AutoPlay = true
             Config.AutoRematch = true
             Config.AutoStart = true
-            trySetToggle(AutoPlayAgainToggle, true)
             trySetToggle(_G.ApexChess_AutoPlayToggle, true)
             trySetToggle(_G.ApexChess_AutoRematchToggle, true)
             trySetToggle(_G.ApexChess_AutoStartToggle, true)
-            Window:Notify({ Title = "Auto Match Loop", Text = "Enabled", Type = "Success" })
         end
     end,
 })
+_G.ApexChess_AutoLoopToggle = AutoLoopToggle
 
 local AutoPlayToggle = AutoBox:CreateToggle({
     Name = "Auto Play",
@@ -891,7 +905,7 @@ _G.ApexChess_AutoRematchToggle = AutoRematchToggle
 
 local AutoStartToggle = AutoBox:CreateToggle({
     Name = "Auto Start",
-    Desc = "Click Play in lobby",
+    Desc = "Auto click + New in lobby",
     Flag = "ChessStart",
     CurrentValue = Config.AutoStart,
     Callback = function(on) Config.AutoStart = on end,
@@ -900,7 +914,6 @@ _G.ApexChess_AutoStartToggle = AutoStartToggle
 
 AutoBox:CreateToggle({
     Name = "Auto Resign",
-    Desc = "Resign when hopeless",
     Flag = "ChessResign",
     CurrentValue = Config.AutoResign,
     Callback = function(on) Config.AutoResign = on end,
@@ -934,14 +947,12 @@ AutoBox:CreateSlider({
 })
 AutoBox:CreateToggle({
     Name = "Opening Book",
-    Desc = "Use book moves at start",
     Flag = "ChessBook",
     CurrentValue = Config.OpeningBook,
     Callback = function(on) Config.OpeningBook = on end,
 })
 AutoBox:CreateToggle({
     Name = "Anti-AFK",
-    Desc = "Prevent idle kick",
     Flag = "ChessAntiAFK",
     CurrentValue = Config.AntiAFK,
     Callback = function(on)
@@ -951,10 +962,9 @@ AutoBox:CreateToggle({
 })
 AutoBox:CreateToggle({
     Name = "Debug Buttons",
-    Desc = "Print buttons when clicking",
-    Flag = "ChessDebugRematch",
-    CurrentValue = Config.DebugRematch,
-    Callback = function(on) Config.DebugRematch = on end,
+    Flag = "ChessDebugButtons",
+    CurrentValue = Config.DebugButtons,
+    Callback = function(on) Config.DebugButtons = on end,
 })
 AutoBox:CreateSlider({
     Name = "Loop Delay",
@@ -977,7 +987,6 @@ AutoBox:CreateSlider({
 
 ActionsBox:CreateButton({
     Name = "Hint",
-    Desc = "Best move for current position",
     Callback = function()
         local s = App and App.session
         if not s or not s.engine then
@@ -1007,7 +1016,6 @@ ActionsBox:CreateButton({
 })
 ActionsBox:CreateButton({
     Name = "Play Now",
-    Desc = "Skip delay and play immediately",
     Callback = function()
         Bot.lastAttempt = 0
         Bot.lastFailFen = nil
@@ -1036,25 +1044,23 @@ ActionsBox:CreateButton({
     end,
 })
 ActionsBox:CreateButton({
-    Name = "Find Match Now",
-    Desc = "Click New/Play button in lobby",
+    Name = "Find Match Now (+ New)",
     Callback = function()
-        dumpLobbyButtons()
         if tryClickPlay() then
-            Window:Notify({ Title = "Find Match", Text = "Clicked", Type = "Success" })
+            Window:Notify({ Title = "Find Match", Text = "Clicked + New", Type = "Success" })
         elseif tryClickModeButton() then
             Window:Notify({ Title = "Find Match", Text = "Mode clicked", Type = "Success" })
         else
             Window:Notify({ Title = "Find Match", Text = "No button found", Type = "Warning" })
+            dumpLobbyButtons()
         end
     end,
 })
 ActionsBox:CreateButton({
     Name = "List Lobby Buttons",
-    Desc = "Debug: print all visible buttons",
     Callback = function()
         dumpLobbyButtons()
-        Window:Notify({ Title = "Debug", Text = "Check console (F9)", Type = "Info" })
+        Window:Notify({ Title = "Debug", Text = "Check F9 console", Type = "Info" })
     end,
 })
 ActionsBox:CreateButton({
@@ -1097,7 +1103,6 @@ local ArrowsBox = EngineTab:AddRightGroupbox({ Name = "Arrows", Icon = "eye" })
 
 SearchBox:CreateSlider({
     Name = "Depth",
-    Desc = "Higher = stronger",
     Range = { 1, 18 },
     Increment = 1,
     Suffix = " ply",
@@ -1116,7 +1121,6 @@ SearchBox:CreateSlider({
 })
 SearchBox:CreateSlider({
     Name = "MultiPV",
-    Desc = "Lines to analyze",
     Range = { 1, 10 },
     Increment = 1,
     CurrentValue = Config.MultiPV,
@@ -1134,7 +1138,6 @@ SearchBox:CreateSlider({
 })
 SearchBox:CreateToggle({
     Name = "Smart Delay",
-    Desc = "Faster in bullet/low time",
     Flag = "ChessSmartDelay",
     CurrentValue = Config.SmartDelay,
     Callback = function(on) Config.SmartDelay = on end,
@@ -1180,18 +1183,6 @@ EngineTab:CreateLabel({
         local s = App and App.session
         local sk = s and s.kind or "-"
         return string.format("%s | eng:%s board:%s sess:%s", Bot.lastInfo, eng, ctrl, sk)
-    end,
-})
-EngineTab:CreateLabel({
-    Text = "Mode",
-    UpdateRate = 0.5,
-    Update = function()
-        return string.format("Loop:%s | PlayAgain:%s | AP:%s AR:%s AS:%s",
-            Config.AutoMatchLoop and "Y" or "n",
-            Config.AutoPlayAgain and "Y" or "n",
-            Config.AutoPlay and "Y" or "n",
-            Config.AutoRematch and "Y" or "n",
-            Config.AutoStart and "Y" or "n")
     end,
 })
 EngineTab:CreateLabel({
@@ -1431,7 +1422,7 @@ InfoBox:CreateLabel({
     Text = "Info",
     UpdateRate = 2,
     Update = function()
-        return "v11 | " .. STATS_FILE .. " | " .. CONFIG_FILE
+        return "v12 | " .. STATS_FILE .. " | " .. CONFIG_FILE
     end,
 })
 
@@ -1716,7 +1707,7 @@ local function handleLobby()
             Bot.lastModeClick = os.clock()
             if tryClickModeButton() then
                 Bot.lastInfo = "clicked mode"
-            elseif Config.DebugRematch then
+            elseif Config.DebugButtons then
                 dumpLobbyButtons()
             end
         end
@@ -1727,17 +1718,8 @@ local function handleLobby()
         if os.clock() - Bot.lastQueueAttempt > Config.LoopDelay then
             Bot.lastQueueAttempt = os.clock()
             if tryClickPlay() then
-                Bot.lastInfo = "clicked play"
-                if Config.DebugRematch then
-                    task.delay(0.6, function()
-                        if isInMenuState() then
-                            print("[APEX Chess] Menu opened after Play")
-                        elseif isSearchingState() then
-                            print("[APEX Chess] Searching started after Play")
-                        end
-                    end)
-                end
-            elseif Config.DebugRematch then
+                Bot.lastInfo = "clicked + New"
+            elseif Config.DebugButtons then
                 dumpLobbyButtons()
             end
         end
@@ -1791,4 +1773,4 @@ _G.ApexChessCleanup = function()
     _G.ApexChessCleanup = nil
 end
 
-print("[APEX CHESS] v11 loaded")
+print("[APEX CHESS] v12 loaded")

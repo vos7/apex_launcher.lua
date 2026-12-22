@@ -33,6 +33,8 @@ local SCRIPTS = {
         urls = {
             REPO_RAW .. "main.lua",
             REPO_JSD .. "main.lua",
+            REPO_RAW .. "brookhaven.lua",
+            REPO_JSD .. "brookhaven.lua",
         },
         placeId    = 4924922222,
         placeIds   = { 4924922222 },
@@ -63,7 +65,11 @@ local SCRIPTS = {
         category   = "RPG / Grind",
         urls = {
             REPO_RAW .. "bloxfruit.lua",
+            REPO_RAW .. "BloxFruits.lua",
+            REPO_RAW .. "Bloxfruit.lua",
+            REPO_RAW .. "bloxfruits.lua",
             REPO_JSD .. "bloxfruit.lua",
+            REPO_JSD .. "BloxFruits.lua",
         },
         placeId    = 2753915549,
         placeIds   = { 2753915549, 4442272183, 7441598531 },
@@ -87,7 +93,10 @@ local SCRIPTS = {
         category   = "Chess",
         urls = {
             REPO_RAW .. "Rochess.lua",
+            REPO_RAW .. "rochess.lua",
+            REPO_RAW .. "RoChess.lua",
             REPO_JSD .. "Rochess.lua",
+            REPO_JSD .. "rochess.lua",
         },
         placeId    = 130878180532794,
         placeIds   = { 130878180532794 },
@@ -105,7 +114,10 @@ local SCRIPTS = {
         category   = "Round-based",
         urls = {
             REPO_RAW .. "mm2.lua",
+            REPO_RAW .. "MM2.lua",
+            REPO_RAW .. "Mm2.lua",
             REPO_JSD .. "mm2.lua",
+            REPO_JSD .. "MM2.lua",
         },
         placeId    = 142823291,
         placeIds   = { 142823291 },
@@ -267,23 +279,59 @@ local function detectCurrentScript()
 end
 
 local detectedScript, detectedReason = detectCurrentScript()
-print(string.format("[APEX LAUNCHER v9.4] Game: %s | PlaceId: %s | Detected: %s (%s)",
+print(string.format("[APEX LAUNCHER v9.5] Game: %s | PlaceId: %s | Detected: %s (%s)",
     game.Name, tostring(game.PlaceId),
     detectedScript and detectedScript.scriptName or "NONE",
     tostring(detectedReason)))
 
+local function isBadHttpBody(data)
+    if type(data) ~= "string" then return true end
+    if #data < 30 then return true end
+    local t = data:gsub("^%s+", "")
+    if t:find("^404:") or t:find("^<!DOCTYPE") or t:find("^<html") or t:find("^<HTML")
+        or t:find("^Couldn't find") or t:find("^Could not find") or t:find('^"message"')
+        or t:find("^%s*{") or t:find("^%s*%[") then
+        return true
+    end
+    return false
+end
+
+local function cleanLuaSource(data)
+    if type(data) ~= "string" then return nil end
+    data = data:gsub("^\239\187\191", "")
+    local t = data:gsub("^%s+", "")
+    if t:sub(1, 6) == "```lua" or t:sub(1, 3) == "```" then
+        data = data:gsub("^%s*```[%w]*%s*", "")
+        data = data:gsub("%s*```%s*$", "")
+    end
+    return data
+end
+
 local function fetchFirstWorking(urls)
     if type(urls) == "string" then urls = { urls } end
-    local lastErr
+    local lastErr = "no urls"
     for _, url in ipairs(urls or {}) do
         local fn = game.HttpGetAsync or game.HttpGet
         local ok, data = pcall(fn, game, url)
-        if ok and type(data) == "string" and #data > 0 then
-            return data, url
+        if ok and type(data) == "string" then
+            if isBadHttpBody(data) then
+                lastErr = "HTTP/404/HTML from " .. tostring(url)
+                print("[APEX LAUNCHER] Skip bad body: " .. tostring(url))
+            else
+                data = cleanLuaSource(data)
+                local chunk, cerr = loadstring(data, "@APEX_URL")
+                if type(chunk) == "function" then
+                    return data, url, chunk
+                else
+                    lastErr = "syntax: " .. tostring(cerr)
+                    print("[APEX LAUNCHER] Compile failed from " .. tostring(url) .. " -> " .. tostring(cerr))
+                end
+            end
+        else
+            lastErr = tostring(data)
         end
-        lastErr = data
     end
-    return nil, lastErr or "no urls"
+    return nil, lastErr
 end
 
 local function queueAutoExec(urls)
@@ -313,7 +361,10 @@ local function queueAutoExec(urls)
         .. 'local fn = game.HttpGetAsync or game.HttpGet '
         .. 'local src for _,u in ipairs(urls) do '
         .. 'local ok,d = pcall(fn,game,u) '
-        .. 'if ok and type(d)=="string" and #d>0 then src=d break end end '
+        .. 'if ok and type(d)=="string" and #d>30 then '
+        .. 'local t=d:gsub("^%s+","") '
+        .. 'if not t:find("^404:") and not t:find("^<!DOCTYPE") and not t:find("^<html") then '
+        .. 'local f=loadstring(d) if type(f)=="function" then src=d break end end end end '
         .. 'if src then local f=loadstring(src) if type(f)=="function" then f() end end '
         .. 'end)'
 
@@ -422,16 +473,24 @@ end
 
 local function executeScript(script, onError, onSuccess)
     task.spawn(function()
-        local src, used = fetchFirstWorking(script.urls or script.url)
+        local src, used, chunk = fetchFirstWorking(script.urls or script.url)
         if not src then
+            print("[APEX LAUNCHER] Load error (" .. script.scriptName .. "): " .. tostring(used))
             onError("All URLs failed: " .. tostring(used))
             return
         end
 
-        local fn, compileErr = loadstring(src)
+        print("[APEX LAUNCHER] Loaded " .. script.scriptName .. " from " .. tostring(used))
+
+        local fn = chunk
         if type(fn) ~= "function" then
-            onError("loadstring failed: " .. tostring(compileErr))
-            return
+            local cErr
+            fn, cErr = loadstring(src, "@" .. tostring(script.scriptName))
+            if type(fn) ~= "function" then
+                print("[APEX LAUNCHER] Compile error (" .. script.scriptName .. "): " .. tostring(cErr))
+                onError("loadstring failed: " .. tostring(cErr))
+                return
+            end
         end
 
         local runtimeErr = nil
@@ -1047,10 +1106,6 @@ task.spawn(function()
 end)
 
 _G.ApexLauncher_Cleanup = function()
-    if _G.ApexLauncher_Conns then
-        for _, c in ipairs(_G.ApexLauncher_Conns) do pcall(function() c:Disconnect() end) end
-        _G.ApexLauncher_Conns = nil
-    end
     if Window and Window.Destroy then pcall(function() Window:Destroy() end) end
     if launcherScreenGui and launcherScreenGui.Parent then
         pcall(function() launcherScreenGui:Destroy() end)
@@ -1059,4 +1114,4 @@ _G.ApexLauncher_Cleanup = function()
     _G.ApexLauncher_Cleanup = nil
 end
 
-print("[APEX LAUNCHER v9.4] Loaded")
+print("[APEX LAUNCHER v9.5] Loaded")

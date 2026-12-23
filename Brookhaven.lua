@@ -28,6 +28,7 @@ local HAS_DRAWING = type(Drawing) == "table" and type(Drawing.new) == "function"
 
 local VOID_SEAT = CFrame.new(9999, -450, 9999)
 local VOID_BUS = Vector3.new(145.51, -374.09, 21.58)
+local FLY_BASE = 200
 
 local KillTools = {"Couch", "Bomb", "Bus", "Ball", "Chair", "Bench", "Stretcher"}
 local VEHICLES = {"RV","FordGT","FoodTruck","CopSUV","Van","FireTruck","Ambulance","Bus","CopUnderCoverSUV","QuadStock","Challenger","Jeep","CopChallenger","Cadillac","GolfCart","NPHarleyDavison","Horse","ScooterVehicle","SmartCar"}
@@ -58,45 +59,37 @@ local TAGS = {
 }
 local TAG_NAMES, TAG_MAP = {}, {}
 for _, t in ipairs(TAGS) do table.insert(TAG_NAMES, t[1]) TAG_MAP[t[1]] = t[2] end
-local RAINBOW_COLS = {
-    Color3.new(1,0,0.05), Color3.new(1,0,0.72), Color3.new(0.53,0,1),
-    Color3.new(0,0.19,1), Color3.new(0.07,1,0.95), Color3.new(0,1,0.19),
-    Color3.new(1,0.97,0.06),
-}
+local RAINBOW_COLS = {Color3.new(1,0,0.05),Color3.new(1,0,0.72),Color3.new(0.53,0,1),Color3.new(0,0.19,1),Color3.new(0.07,1,0.95),Color3.new(0,1,0.19),Color3.new(1,0.97,0.06)}
 local BODY_RGB_NAMES = {"Bright red","Lime green","Bright blue","Bright yellow","Bright cyan","Hot pink","Royal purple"}
-local HAIR_COLS = {
-    Color3.new(1,1,0), Color3.new(0,0,1), Color3.new(1,0,1), Color3.new(1,1,1),
-    Color3.new(0,1,0), Color3.new(0.5,0,1), Color3.new(1,0.647,0), Color3.new(0,1,1),
-}
+local HAIR_COLS = {Color3.new(1,1,0),Color3.new(0,0,1),Color3.new(1,0,1),Color3.new(1,1,1),Color3.new(0,1,0),Color3.new(0.5,0,1),Color3.new(1,0.647,0),Color3.new(0,1,1)}
 
 local S = {
     spd=16, speed=false, jmp=50, jump=false, infJump=false,
     noclip=false, noclipConn=nil, savedPos=nil,
-    fly=false, flySpd=80, flyUp=false, flyDown=false,
+    fly=false, flySpd=1,
     freecam=false, camSpd=30,
     carFly=false, carSpd=80, carRoot=nil,
     followCam=false, followDist=18, followHeight=5, followAngle=0, followPitch=0.35, followSmooth=0.15, lastCamFocus=nil,
     target=nil, view=false, glue=false, headsit=false,
     esp=false, espCol=Color3.fromRGB(255,80,80), espName=true, espDist=true, espHealth=true,
     espTracers=false, espBox=true, espVis=false, crosshair=false,
-    rainbowBody=false, rainbowBodyT=0,
-    rainbowHair=false,
+    rainbowBody=false, rainbowBodyT=0, rainbowHair=false,
     rainbowHouse=false, rIdxH=0, rainbowCar=false, rIdxC=0,
     fullbright=false, shaders=false, fpsBoost=false, inv=false, fpsDisabled={},
     antiVoid=false, antiFling=false, antiSit=false, antiTP=false,
     antiRagdoll=false, antiFreeze=false, antiInvis=false, antiBring=false,
     antiCar=false, antiBug=false, antiKick=false, antiJump=false, antiKickHooked=false,
     antiAfk=false, spam=false, spamTxt="", spamD=3,
-    shiftlock=false, autoUnban=false, unbanConn=nil, lastUnbanTry=0,
-    lagServer=false, loopJumpAll=false, loopFlingAll=false,
+    shiftlock=false,
+    lagServer=false, loopJumpAll=false,
     origAmbient=Light.Ambient, origOutdoor=Light.OutdoorAmbient, origBrightness=Light.Brightness,
     espCache={}, lastSafePos=nil, lastSafeTime=nil,
     killLog={}, lastLog="", killMethod="Couch Sweep Void", killTool="Bomb",
     killInProgress=false, allowVoid=0,
-    selectedHouse="1", selectedTag="Admin 1", selectedAsset="Money", selectedTool="Couch",
+    selectedTag="Admin 1", selectedAsset="Money", selectedTool="Couch",
     winW=860, winH=640, uiScale=1.0, touchState={},
     flingActive=false, flingBusActive=false, flingBoatActive=false,
-    dupeCouchActive=false, clickTool=nil, clickToolMode=nil,
+    dupeCouchActive=false,
 }
 
 local conns, loops = {}, {}
@@ -105,7 +98,6 @@ local function setLoop(name, on, ev, fn)
     if on and not loops[name] and ev and fn then loops[name] = ev:Connect(fn)
     elseif not on and loops[name] then loops[name]:Disconnect() loops[name] = nil end
 end
-
 local function notify(t)
     if type(t) == "string" then t = { Title = "APEX HUB", Content = t, Type = "info", Duration = 5 } end
     if type(Airflow.Notify) == "function" then
@@ -114,7 +106,6 @@ local function notify(t)
     end
     warn("[APEX] " .. tostring(t.Title) .. ": " .. tostring(t.Content))
 end
-
 local function getChar() return LP.Character end
 local function getHRP() local c = getChar() return c and c:FindFirstChild("HumanoidRootPart") end
 local function getHum() local c = getChar() return c and c:FindFirstChildOfClass("Humanoid") end
@@ -127,10 +118,7 @@ do
             local ps = LP:FindFirstChild("PlayerScripts")
             if ps then
                 local pm = ps:FindFirstChild("PlayerModule")
-                if not pm then
-                    local ok, res = pcall(function() return ps:WaitForChild("PlayerModule", 1) end)
-                    if ok then pm = res end
-                end
+                if not pm then local ok, res = pcall(function() return ps:WaitForChild("PlayerModule", 1) end) if ok then pm = res end end
                 if pm then
                     local ok, mod = pcall(function() return require(pm) end)
                     if ok and mod then
@@ -186,10 +174,8 @@ local function findRAny(names)
     for _, n in ipairs(names) do local r = findRemote(n) if r then return r end end
     return nil
 end
-
 local function getToolR() return findRAny({"1Too1l","Tools"}) end
 local function getClearR() return findRemote("1Clea1rTool1s") end
-local function getAvatarR() return findRAny({"1Updat1eAvata1r","UpdateAvatar","Wear"}) end
 local function getAvatarOrigR() return findRemote("1Avata1rOrigina1l") end
 local function getHouseR() return findRAny({"1Player1sHous1e","PlayersHouse"}) end
 local function getHouseChoiceR() return findRemote("1Player1sHous1eChoic1e") end
@@ -901,218 +887,362 @@ local function houseBanKill(selectedName)
     return true
 end
 
-local flyGUI = nil
-local function createFlyGUI()
-    if flyGUI and flyGUI.Parent then return end
-    local pg = LP:FindFirstChild("PlayerGui")
-    if not pg then return end
+local flyState = {
+    active=false, up=false, down=false, collapsed=false,
+    gyro=nil, vel=nil, conn=nil,
+    sg=nil, frame=nil, content=nil, titleLbl=nil, indicator=nil,
+    speedBox=nil, flyBtn=nil, flyBtnStroke=nil, flyBtnShadow=nil,
+    shadowTop=nil, shadowBot=nil, updateVisual=nil,
+    drag={ active=false, start=nil, origin=nil },
+    dragConn1=nil, dragConn2=nil,
+}
+
+local function flyStop()
+    flyState.active = false
+    if flyState.gyro then pcall(function() flyState.gyro:Destroy() end) flyState.gyro=nil end
+    if flyState.vel then pcall(function() flyState.vel:Destroy() end) flyState.vel=nil end
+    if flyState.conn then pcall(function() flyState.conn:Disconnect() end) flyState.conn=nil end
+    local c = LP.Character
+    if c then
+        local h = c:FindFirstChildOfClass("Humanoid")
+        if h then pcall(function() h.PlatformStand = false end) end
+    end
+    if flyState.updateVisual then pcall(flyState.updateVisual) end
+end
+
+local function flyStart()
+    local c = LP.Character
+    if not c then return end
+    local r = c:FindFirstChild("HumanoidRootPart")
+    local h = c:FindFirstChildOfClass("Humanoid")
+    if not r or not h then return end
+    h.PlatformStand = true
+    if flyState.gyro then pcall(function() flyState.gyro:Destroy() end) end
+    if flyState.vel then pcall(function() flyState.vel:Destroy() end) end
+    local gyro = Instance.new("BodyGyro")
+    gyro.P = 9e4
+    gyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+    gyro.CFrame = r.CFrame
+    gyro.Parent = r
+    local vel = Instance.new("BodyVelocity")
+    vel.Velocity = Vector3.zero
+    vel.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+    vel.Parent = r
+    flyState.gyro = gyro
+    flyState.vel = vel
+    flyState.active = true
+    if flyState.updateVisual then pcall(flyState.updateVisual) end
+    if flyState.conn then pcall(function() flyState.conn:Disconnect() end) end
+    flyState.conn = RunService.RenderStepped:Connect(function()
+        if not flyState.active or not flyState.gyro or not flyState.vel then return end
+        local char = LP.Character
+        if not char then return end
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not hrp or not hum then return end
+        local cam = workspace.CurrentCamera
+        if not cam then return end
+        local cf = cam.CFrame
+        flyState.gyro.CFrame = cf
+        local md = hum.MoveDirection
+        local spd = S.flySpd * FLY_BASE
+        local moveVec = Vector3.zero
+        if md.Magnitude > 0.05 then
+            local lookFlat = Vector3.new(cf.LookVector.X, 0, cf.LookVector.Z)
+            if lookFlat.Magnitude > 0.001 then
+                lookFlat = lookFlat.Unit
+                local rightFlat = Vector3.new(cf.RightVector.X, 0, cf.RightVector.Z).Unit
+                local fwd = md:Dot(lookFlat)
+                local rgt = md:Dot(rightFlat)
+                local combined = cf.LookVector * fwd + cf.RightVector * rgt
+                if combined.Magnitude > 0.01 then
+                    moveVec = combined.Unit * spd
+                else
+                    moveVec = md * spd
+                end
+            else
+                moveVec = cf.LookVector * spd
+            end
+        end
+        if flyState.up then moveVec = moveVec + cf.UpVector * spd
+        elseif flyState.down then moveVec = moveVec - cf.UpVector * spd end
+        flyState.vel.Velocity = moveVec
+    end)
+end
+
+local function flyDestroyGUI()
+    flyStop()
+    if flyState.dragConn1 then pcall(function() flyState.dragConn1:Disconnect() end) flyState.dragConn1=nil end
+    if flyState.dragConn2 then pcall(function() flyState.dragConn2:Disconnect() end) flyState.dragConn2=nil end
+    if flyState.sg and flyState.sg.Parent then pcall(function() flyState.sg:Destroy() end) end
+    flyState.sg = nil
+    flyState.frame = nil
+    flyState.content = nil
+    flyState.titleLbl = nil
+    flyState.indicator = nil
+    flyState.speedBox = nil
+    flyState.flyBtn = nil
+    flyState.flyBtnStroke = nil
+    flyState.flyBtnShadow = nil
+    flyState.shadowTop = nil
+    flyState.shadowBot = nil
+    flyState.updateVisual = nil
+    flyState.collapsed = false
+    flyState.drag.active = false
+end
+
+local function flyMkBtn(parent, x, y, w, h, bg, text, fg, size)
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0, w, 0, h)
+    b.Position = UDim2.new(0, x, 0, y)
+    b.BackgroundColor3 = bg
+    b.BorderSizePixel = 0
+    b.AutoButtonColor = false
+    b.Text = text
+    b.TextColor3 = fg
+    b.Font = Enum.Font.GothamBold
+    b.TextSize = size or 11
+    b.ZIndex = 2
+    b.Parent = parent
+    local st = Instance.new("UIStroke")
+    st.Color = Color3.fromRGB(44, 45, 61)
+    st.Thickness = 1
+    st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    st.Parent = b
+    return b, st
+end
+
+local function flyAddShadow(parent, blur, spread, offset, trans)
+    local s = Instance.new("UIShadow")
+    s.BlurRadius = UDim.new(0, blur or 16)
+    s.Spread = spread or UDim2.new(0, 2, 0, 2)
+    s.Offset = offset or UDim2.new(0, 0, 0, 6)
+    s.Transparency = trans or 0.35
+    s.Color = Color3.fromRGB(0, 0, 0)
+    s.Parent = parent
+    return s
+end
+
+local function flyBuildGUI()
+    if flyState.sg and flyState.sg.Parent then return end
+    local parentGui = LP.PlayerGui
+    if not parentGui then return end
+
     local sg = Instance.new("ScreenGui")
     sg.Name = "APEX_FlyGUI"
     sg.ResetOnSpawn = false
+    sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     sg.DisplayOrder = 450
-    sg.Parent = pg
+    sg.Parent = parentGui
 
     local fr = Instance.new("Frame")
-    fr.Size = UDim2.fromOffset(210, 110)
-    fr.Position = UDim2.new(0.02, 0, 0.35, 0)
-    fr.BackgroundColor3 = Color3.fromRGB(12, 12, 14)
-    fr.BackgroundTransparency = 0.05
-    fr.BorderSizePixel = 0
+    fr.Name = "APEX_FlyFrame"
+    fr.Size = UDim2.new(0, 200, 0, 92)
+    fr.Position = UDim2.new(0.03, 0, 0.35, 0)
+    fr.BackgroundTransparency = 1
+    fr.Active = true
     fr.Parent = sg
-    local uc = Instance.new("UICorner") uc.CornerRadius = UDim.new(0, 6) uc.Parent = fr
-    local st = Instance.new("UIStroke") st.Color = Color3.fromRGB(200, 30, 30) st.Thickness = 1.5 st.Parent = fr
 
-    local function mkBtn(txt, px, py, w, h, bg, fg)
-        local b = Instance.new("TextButton")
-        b.Size = UDim2.fromOffset(w, h)
-        b.Position = UDim2.fromOffset(px, py)
-        b.BackgroundColor3 = bg or Color3.fromRGB(30, 30, 32)
-        b.BorderSizePixel = 0
-        b.Text = txt
-        b.TextColor3 = fg or Color3.fromRGB(255, 55, 55)
-        b.Font = Enum.Font.GothamBold
-        b.TextSize = 16
-        b.AutoButtonColor = false
-        b.Parent = fr
-        local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 4) c.Parent = b
-        return b
-    end
+    local shTop = Instance.new("Frame")
+    shTop.Size = UDim2.new(0, 96, 0, 28)
+    shTop.Position = UDim2.new(0, 0, 0, 0)
+    shTop.BackgroundTransparency = 1
+    shTop.ZIndex = 0
+    shTop.Parent = fr
+    local shTopC = Instance.new("UICorner") shTopC.CornerRadius = UDim.new(0, 4) shTopC.Parent = shTop
+    flyAddShadow(shTop, 14, UDim2.new(0, 2, 0, 2), UDim2.new(0, 0, 0, 4), 0.4)
 
-    local closeB = mkBtn("X", 5, 5, 32, 24, Color3.fromRGB(80, 10, 10), Color3.new(1,1,1))
-    local minB = mkBtn("-", 39, 5, 32, 24, Color3.fromRGB(30,30,32))
-    local title = Instance.new("TextLabel")
-    title.Size = UDim2.fromOffset(130, 24)
-    title.Position = UDim2.fromOffset(73, 5)
-    title.BackgroundTransparency = 1
-    title.Text = "APEX FLY"
-    title.TextColor3 = Color3.fromRGB(255, 55, 55)
-    title.Font = Enum.Font.GothamBold
-    title.TextSize = 12
-    title.TextXAlignment = Enum.TextXAlignment.Right
-    title.Parent = fr
+    local shBot = Instance.new("Frame")
+    shBot.Size = UDim2.new(0, 200, 0, 64)
+    shBot.Position = UDim2.new(0, 0, 0, 28)
+    shBot.BackgroundTransparency = 1
+    shBot.ZIndex = 0
+    shBot.Parent = fr
+    local shBotC = Instance.new("UICorner") shBotC.CornerRadius = UDim.new(0, 4) shBotC.Parent = shBot
+    flyAddShadow(shBot, 18, UDim2.new(0, 2, 0, 2), UDim2.new(0, 0, 0, 6), 0.35)
 
-    local upB = mkBtn("↑", 5, 35, 36, 32, Color3.fromRGB(40, 60, 140), Color3.new(1,1,1))
-    local spdPB = mkBtn("+", 43, 35, 36, 32)
-    local dnB = mkBtn("↓", 5, 69, 36, 32, Color3.fromRGB(60, 40, 120), Color3.new(1,1,1))
-    local spdMB = mkBtn("-", 43, 69, 36, 32)
+    local xBtn, xStroke = flyMkBtn(fr, 0, 0, 50, 28, Color3.fromRGB(30, 20, 24), "X", Color3.fromRGB(255, 69, 58), 12)
+    xStroke.Color = Color3.fromRGB(64, 32, 40)
+    local minBtn = flyMkBtn(fr, 50, 0, 46, 28, Color3.fromRGB(24, 25, 34), "-", Color3.fromRGB(160, 162, 184), 14)
 
-    local spdL = Instance.new("TextLabel")
-    spdL.Size = UDim2.fromOffset(50, 32)
-    spdL.Position = UDim2.fromOffset(81, 69)
-    spdL.BackgroundTransparency = 1
-    spdL.Text = tostring(math.floor(S.flySpd))
-    spdL.TextColor3 = Color3.fromRGB(255, 55, 55)
-    spdL.Font = Enum.Font.GothamBold
-    spdL.TextSize = 16
-    spdL.Parent = fr
+    local content = Instance.new("Frame")
+    content.Size = UDim2.new(1, 0, 1, -28)
+    content.Position = UDim2.new(0, 0, 0, 28)
+    content.BackgroundTransparency = 1
+    content.ZIndex = 2
+    content.Parent = fr
 
-    local flyB = mkBtn("Fly", 133, 69, 70, 32, Color3.fromRGB(140, 20, 20), Color3.new(1,1,1))
+    local upBtn = flyMkBtn(content, 0, 0, 50, 32, Color3.fromRGB(28, 30, 40), "▲ UP", Color3.fromRGB(48, 209, 88), 10.5)
+    local plusBtn = flyMkBtn(content, 50, 0, 46, 32, Color3.fromRGB(24, 25, 34), "+", Color3.fromRGB(200, 203, 217), 14)
 
-    local function bindHold(btn, field)
-        btn.InputBegan:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
-                S[field] = true
-            end
-        end)
-        btn.InputEnded:Connect(function(i)
-            if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
-                S[field] = false
-            end
-        end)
-    end
-    bindHold(upB, "flyUp")
-    bindHold(dnB, "flyDown")
+    local titleLbl = Instance.new("TextLabel")
+    titleLbl.Size = UDim2.new(0, 104, 0, 32)
+    titleLbl.Position = UDim2.new(0, 96, 0, 0)
+    titleLbl.BackgroundColor3 = Color3.fromRGB(20, 21, 28)
+    titleLbl.BorderSizePixel = 0
+    titleLbl.Text = "APEX FLY"
+    titleLbl.TextColor3 = Color3.fromRGB(240, 241, 245)
+    titleLbl.Font = Enum.Font.GothamBold
+    titleLbl.TextSize = 10
+    titleLbl.ZIndex = 2
+    titleLbl.Parent = content
+    local titleStroke = Instance.new("UIStroke") titleStroke.Color = Color3.fromRGB(44, 45, 61) titleStroke.Thickness = 1 titleStroke.Parent = titleLbl
 
-    spdPB.MouseButton1Click:Connect(function()
-        S.flySpd = math.min(400, S.flySpd + 10)
-        spdL.Text = tostring(math.floor(S.flySpd))
-    end)
-    spdMB.MouseButton1Click:Connect(function()
-        S.flySpd = math.max(10, S.flySpd - 10)
-        spdL.Text = tostring(math.floor(S.flySpd))
-    end)
-    flyB.MouseButton1Click:Connect(function()
-        S.fly = false
-        S.flyUp = false
-        S.flyDown = false
-        syncFly()
-    end)
-    closeB.MouseButton1Click:Connect(function()
-        S.fly = false
-        S.flyUp = false
-        S.flyDown = false
-        syncFly()
-        sg.Enabled = false
-    end)
-    minB.MouseButton1Click:Connect(function()
-        fr.Visible = false
-        local reopen = Instance.new("TextButton")
-        reopen.Size = UDim2.fromOffset(36, 36)
-        reopen.Position = UDim2.new(0.02, 0, 0.35, 0)
-        reopen.BackgroundColor3 = Color3.fromRGB(140, 20, 20)
-        reopen.BorderSizePixel = 0
-        reopen.Text = "F"
-        reopen.TextColor3 = Color3.new(1,1,1)
-        reopen.Font = Enum.Font.GothamBold
-        reopen.TextSize = 14
-        reopen.Parent = sg
-        local rc = Instance.new("UICorner") rc.CornerRadius = UDim.new(0, 8) rc.Parent = reopen
-        reopen.MouseButton1Click:Connect(function()
-            fr.Visible = true
-            reopen:Destroy()
-        end)
-    end)
+    local indicator = Instance.new("Frame")
+    indicator.Size = UDim2.new(0, 5, 0, 5)
+    indicator.Position = UDim2.new(1, -12, 0.5, -2)
+    indicator.BackgroundColor3 = Color3.fromRGB(75, 78, 95)
+    indicator.BorderSizePixel = 0
+    indicator.ZIndex = 3
+    indicator.Parent = titleLbl
+    local indCorner = Instance.new("UICorner") indCorner.CornerRadius = UDim.new(1, 0) indCorner.Parent = indicator
 
-    flyGUI = sg
-end
+    local downBtn = flyMkBtn(content, 0, 32, 50, 32, Color3.fromRGB(28, 30, 40), "▼ DOWN", Color3.fromRGB(255, 159, 10), 10)
+    local minusBtn = flyMkBtn(content, 50, 32, 46, 32, Color3.fromRGB(24, 25, 34), "-", Color3.fromRGB(200, 203, 217), 14)
 
-local function cleanupFly()
-    local r = getHRP()
-    if r then
-        for _, n in ipairs({"APEX_Vel","APEX_Gyro"}) do
-            local o = r:FindFirstChild(n)
-            if o then pcall(function() o:Destroy() end) end
+    local speedBox = Instance.new("TextBox")
+    speedBox.Size = UDim2.new(0, 44, 0, 32)
+    speedBox.Position = UDim2.new(0, 96, 0, 32)
+    speedBox.BackgroundColor3 = Color3.fromRGB(14, 15, 20)
+    speedBox.BorderSizePixel = 0
+    speedBox.Text = tostring(S.flySpd)
+    speedBox.TextColor3 = Color3.fromRGB(240, 241, 245)
+    speedBox.Font = Enum.Font.GothamBold
+    speedBox.TextSize = 13
+    speedBox.ClearTextOnFocus = false
+    speedBox.ZIndex = 2
+    speedBox.Parent = content
+    local speedStroke = Instance.new("UIStroke") speedStroke.Color = Color3.fromRGB(39, 40, 54) speedStroke.Thickness = 1 speedStroke.Parent = speedBox
+
+    local flyBtn, flyBtnStroke = flyMkBtn(content, 140, 32, 60, 32, Color3.fromRGB(10, 132, 255), "FLY", Color3.new(1, 1, 1), 11)
+    local flyBtnShadow = Instance.new("UIShadow")
+    flyBtnShadow.Color = Color3.fromRGB(10, 132, 255)
+    flyBtnShadow.BlurRadius = UDim.new(0, 12)
+    flyBtnShadow.Spread = UDim2.new(0, 2, 0, 2)
+    flyBtnShadow.Offset = UDim2.new(0, 0, 0, 0)
+    flyBtnShadow.Transparency = 0.4
+    flyBtnShadow.Enabled = true
+    flyBtnShadow.Parent = flyBtn
+
+    flyState.sg = sg
+    flyState.frame = fr
+    flyState.content = content
+    flyState.titleLbl = titleLbl
+    flyState.indicator = indicator
+    flyState.speedBox = speedBox
+    flyState.flyBtn = flyBtn
+    flyState.flyBtnStroke = flyBtnStroke
+    flyState.flyBtnShadow = flyBtnShadow
+    flyState.shadowTop = shTop
+    flyState.shadowBot = shBot
+
+    flyState.updateVisual = function()
+        if flyState.active then
+            flyBtn.BackgroundColor3 = Color3.fromRGB(255, 59, 48)
+            flyBtn.Text = "UNFLY"
+            flyBtnStroke.Color = Color3.fromRGB(255, 105, 97)
+            flyBtnShadow.Color = Color3.fromRGB(255, 59, 48)
+            indicator.BackgroundColor3 = Color3.fromRGB(48, 209, 88)
+        else
+            flyBtn.BackgroundColor3 = Color3.fromRGB(10, 132, 255)
+            flyBtn.Text = "FLY"
+            flyBtnStroke.Color = Color3.fromRGB(61, 154, 255)
+            flyBtnShadow.Color = Color3.fromRGB(10, 132, 255)
+            indicator.BackgroundColor3 = Color3.fromRGB(75, 78, 95)
         end
     end
-    local h = getHum()
-    if h then
-        pcall(function()
-            h.PlatformStand = false
-            h.AutoRotate = true
-            h:ChangeState(Enum.HumanoidStateType.Running)
-        end)
+    flyState.updateVisual()
+
+    speedBox.FocusLost:Connect(function()
+        local n = tonumber(speedBox.Text)
+        if n then S.flySpd = math.clamp(math.floor(n), 1, 99) end
+        speedBox.Text = tostring(S.flySpd)
+    end)
+    plusBtn.MouseButton1Click:Connect(function()
+        S.flySpd = math.min(99, S.flySpd + 1)
+        speedBox.Text = tostring(S.flySpd)
+    end)
+    minusBtn.MouseButton1Click:Connect(function()
+        S.flySpd = math.max(1, S.flySpd - 1)
+        speedBox.Text = tostring(S.flySpd)
+    end)
+
+    flyBtn.MouseButton1Click:Connect(function()
+        if flyState.active then
+            flyStop()
+            S.fly = false
+        else
+            flyStart()
+            S.fly = true
+        end
+    end)
+    upBtn.MouseButton1Down:Connect(function() flyState.up = true end)
+    upBtn.MouseButton1Up:Connect(function() flyState.up = false end)
+    downBtn.MouseButton1Down:Connect(function() flyState.down = true end)
+    downBtn.MouseButton1Up:Connect(function() flyState.down = false end)
+
+    minBtn.MouseButton1Click:Connect(function()
+        if flyState.collapsed then
+            flyState.collapsed = false
+            content.Visible = true
+            shBot.Visible = true
+            fr.Size = UDim2.new(0, 200, 0, 92)
+            minBtn.Text = "-"
+        else
+            flyState.collapsed = true
+            content.Visible = false
+            shBot.Visible = false
+            fr.Size = UDim2.new(0, 96, 0, 28)
+            minBtn.Text = "+"
+        end
+    end)
+
+    xBtn.MouseButton1Click:Connect(function()
+        S.fly = false
+        flyDestroyGUI()
+    end)
+
+    local function onDragStart(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            flyState.drag.active = true
+            flyState.drag.start = input.Position
+            flyState.drag.origin = fr.Position
+        end
     end
+    local function onDragMove(input)
+        if not flyState.drag.active then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        local delta = input.Position - flyState.drag.start
+        fr.Position = UDim2.new(
+            flyState.drag.origin.X.Scale,
+            flyState.drag.origin.X.Offset + delta.X,
+            flyState.drag.origin.Y.Scale,
+            flyState.drag.origin.Y.Offset + delta.Y
+        )
+    end
+    local function onDragEnd(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            flyState.drag.active = false
+        end
+    end
+    fr.InputBegan:Connect(onDragStart)
+    for _, d in ipairs(fr:GetDescendants()) do
+        if d:IsA("GuiObject") then d.InputBegan:Connect(onDragStart) end
+    end
+    fr.DescendantAdded:Connect(function(d)
+        if d:IsA("GuiObject") then d.InputBegan:Connect(onDragStart) end
+    end)
+    flyState.dragConn1 = UIS.InputChanged:Connect(onDragMove)
+    flyState.dragConn2 = UIS.InputEnded:Connect(onDragEnd)
 end
 
 local function syncFly()
     if not S.fly then
-        setLoop("fly", false)
-        cleanupFly()
-        S.flyUp = false
-        S.flyDown = false
-        if flyGUI and flyGUI.Parent then flyGUI.Enabled = false end
+        flyStop()
         return
     end
-    if not flyGUI or not flyGUI.Parent then createFlyGUI() end
-    if flyGUI and flyGUI.Parent then flyGUI.Enabled = true end
-    setLoop("fly", true, RunService.Heartbeat, function()
-        if not S.fly then return end
-        local r, h = getHRP(), getHum()
-        if not r or not h then return end
-        local bv = r:FindFirstChild("APEX_Vel")
-        local bg = r:FindFirstChild("APEX_Gyro")
-        if not bv then
-            bv = Instance.new("BodyVelocity")
-            bv.Name = "APEX_Vel"
-            bv.MaxForce = Vector3.new(1e6, 1e6, 1e6)
-            bv.P = 50000
-            bv.Velocity = Vector3.zero
-            bv.Parent = r
-        end
-        if not bg then
-            bg = Instance.new("BodyGyro")
-            bg.Name = "APEX_Gyro"
-            bg.MaxTorque = Vector3.new(1e6, 1e6, 1e6)
-            bg.P = 10000
-            bg.D = 500
-            bg.Parent = r
-        end
-        local mv = Vector3.zero
-        if Controls and not isTyping() then
-            local ok, v = pcall(function() return Controls:GetMoveVector() end)
-            if ok and v then mv = v end
-        end
-        if mv.Magnitude < 0.05 and not isTyping() then
-            local md = h.MoveDirection
-            if md and md.Magnitude > 0.05 then mv = Vector3.new(md.X, 0, md.Z) end
-        end
-        local cam = workspace.CurrentCamera
-        local dir = Vector3.zero
-        if cam and mv.Magnitude > 0.05 then
-            local lv = cam.CFrame.LookVector
-            local rv = cam.CFrame.RightVector
-            local flatL = Vector3.new(lv.X, 0, lv.Z)
-            local flatR = Vector3.new(rv.X, 0, rv.Z)
-            if flatL.Magnitude > 0.01 then flatL = flatL.Unit end
-            if flatR.Magnitude > 0.01 then flatR = flatR.Unit end
-            dir = flatL * mv.Z + flatR * mv.X
-            if dir.Magnitude > 0.05 then dir = dir.Unit end
-        end
-        local vy = 0
-        if not isTyping() then
-            if S.flyUp or UIS:IsKeyDown(Enum.KeyCode.Space) then vy = vy + 1 end
-            if S.flyDown or UIS:IsKeyDown(Enum.KeyCode.LeftControl) or UIS:IsKeyDown(Enum.KeyCode.LeftShift) then vy = vy - 1 end
-        end
-        local spd = S.flySpd
-        bv.Velocity = dir * spd + Vector3.new(0, vy * spd, 0)
-        if cam then
-            local lookFlat = Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z)
-            if lookFlat.Magnitude > 0.01 then
-                bg.CFrame = CFrame.lookAt(r.Position, r.Position + lookFlat)
-            end
-        end
-        h.PlatformStand = true
-    end)
+    flyBuildGUI()
+    flyStart()
 end
 
 local function syncCarFly()
@@ -1768,7 +1898,7 @@ pcall(function() if type(Airflow.PreloadIcons)=="function" then Airflow:PreloadI
 
 local Window = Airflow:CreateWindow({
     Name = "APEX HUB",
-    LoadingSubtitle = "v11.0 - " .. LP.Name,
+    LoadingSubtitle = "v11.2 - " .. LP.Name,
     ToggleKey = Enum.KeyCode.RightShift,
     Icon = "crown",
     Size = UDim2.fromOffset(S.winW, S.winH),
@@ -1859,7 +1989,7 @@ local okUI, errUI = pcall(function()
     TrollTab = Window:CreateTab({ Name = "Troll", Icon = "smile" })
     KillTab = Window:CreateTab({ Name = "Kill", Icon = "target" })
     AvatarTab = Window:CreateTab({ Name = "Avatar", Icon = "users" })
-    HouseTab = Window:CreateTab({ Name = "House", Icon = "home" })
+    HouseTab = Window:CreateTab({ Name = "House", Icon = "house" })
     MusicTab = Window:CreateTab({ Name = "Music", Icon = "music" })
     ProtectTab = Window:CreateTab({ Name = "Protect", Icon = "shield" })
     MiscTab = Window:CreateTab({ Name = "Misc", Icon = "settings" })
@@ -1911,8 +2041,19 @@ local okUI, errUI = pcall(function()
     end })
 
     local FlyBox = PlayerTab:CreateGroupbox({ Name = "Fly / Camera", Side = "Right" })
-    FlyBox:CreateSlider({ Name = "Fly Speed", Desc = "Fly speed", Min = 10, Max = 400, Default = S.flySpd, Callback = function(v) S.flySpd = v end })
-    FlyBox:CreateToggle({ Name = "Fly Mode", Desc = "Mobile + PC fly", Flag = "fly", CurrentValue = S.fly, Callback = function(v) S.fly = v syncFly() end })
+    FlyBox:CreateSlider({ Name = "Fly Speed (1-99)", Desc = "x200 base", Min = 1, Max = 99, Default = S.flySpd, Callback = function(v)
+        S.flySpd = math.floor(v)
+        if flyState.speedBox and flyState.speedBox.Parent then flyState.speedBox.Text = tostring(S.flySpd) end
+    end })
+    FlyBox:CreateToggle({ Name = "Fly Mode", Desc = "Opens fly panel", Flag = "fly", CurrentValue = S.fly, Callback = function(v)
+        S.fly = v
+        if v then
+            flyBuildGUI()
+            if not flyState.active then flyStart() end
+        else
+            flyStop()
+        end
+    end })
     FlyBox:CreateToggle({ Name = "Car Fly", Desc = "Fly seated", Flag = "carFly", CurrentValue = S.carFly, Callback = function(v) S.carFly = v syncCarFly() end })
     FlyBox:CreateSlider({ Name = "Car Speed", Desc = "Seated speed", Min = 20, Max = 250, Default = S.carSpd, Callback = function(v) S.carSpd = v end })
     FlyBox:CreateToggle({ Name = "Freecam", Desc = "Manual freecam", Flag = "freecam", CurrentValue = S.freecam, Callback = function(v)
@@ -2694,7 +2835,6 @@ addConn(LP.CharacterAdded:Connect(function()
             end
         end
     end
-    if S.fly then syncFly() end
 end))
 
 _G.ApexBH_Cleanup = function()
@@ -2703,11 +2843,10 @@ _G.ApexBH_Cleanup = function()
     S.speed=false S.jump=false S.antiVoid=false S.antiFling=false S.antiSit=false
     S.antiTP=false S.antiRagdoll=false S.antiFreeze=false S.antiInvis=false S.antiBring=false
     S.antiCar=false S.antiBug=false S.antiKick=false S.antiJump=false S.antiAfk=false
-    S.autoUnban=false S.killInProgress=false S.noclip=false S.rainbowHouse=false S.rainbowCar=false
+    S.killInProgress=false S.noclip=false S.rainbowHouse=false S.rainbowCar=false
     S.lagServer=false S.loopJumpAll=false S.crosshair=false S.flingActive=false S.flingBusActive=false S.flingBoatActive=false S.dupeCouchActive=false
     if S.noclipConn then pcall(function() S.noclipConn:Disconnect() end) S.noclipConn=nil end
-    if S.unbanConn then pcall(function() S.unbanConn:Disconnect() end) S.unbanConn=nil end
-    cleanupFly()
+    flyDestroyGUI()
     stopManualShift()
     pcall(function()
         local cam = workspace.CurrentCamera
@@ -2717,8 +2856,6 @@ _G.ApexBH_Cleanup = function()
             if h then cam.CameraSubject=h end
         end
     end)
-    if flyGUI and flyGUI.Parent then pcall(function() flyGUI:Destroy() end) end
-    flyGUI = nil
     destroyESP()
     if crossLines then
         for _, ln in ipairs(crossLines) do if ln and ln.Remove then pcall(function() ln:Remove() end) end end
@@ -2748,4 +2885,4 @@ _G.ApexBH_Cleanup = function()
     _G.ApexBH_Cleanup = nil
 end
 
-notify({ Title="APEX HUB", Content="v11.0 Loaded - "..LP.Name, Duration=4, Type="success" })
+notify({ Title="APEX HUB", Content="v11.2 Loaded - "..LP.Name, Duration=4, Type="success" })

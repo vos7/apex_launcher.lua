@@ -48,6 +48,7 @@ local ToolOffsets = {
     Chair = -3.5,
     Bench = -3.5,
 }
+local VOID_CF = CFrame.new(0, -15000, 0)
 
 local S = {
     speed = false, spd = 16,
@@ -80,10 +81,14 @@ local S = {
     killLog = {}, lastLog = "",
     killMethod = "Smart TP Void",
     killTool = "Couch",
+    killInProgress = false,
     zeroPos = CFrame.new(0, 0, 0),
     voidPos = CFrame.new(505, -75, 143),
     selectedHouse = "1",
     couchOffset = -3.5,
+    winWidth = 860,
+    winHeight = 640,
+    uiScale = 1.0,
 }
 
 local conns, loops = {}, {}
@@ -193,7 +198,7 @@ local function findAnyKillTool()
     return nil
 end
 
-local function giveSelfTool(name, silent)
+local function giveSelfTool(name)
     local r = getToolRemote()
     if not r then return false, "1Too1l missing" end
     local ok, err = pcall(function() r:InvokeServer("PickingTools", name) end)
@@ -227,6 +232,23 @@ local function ensureKillTool(preferName)
         end
     end
     return nil, "failed"
+end
+
+local function tempNoclip(char)
+    local orig = {}
+    if not char then return function() end end
+    for _, p in ipairs(char:GetDescendants()) do
+        if p:IsA("BasePart") and not p:FindFirstAncestorOfClass("Tool") then
+            orig[p] = p.CanCollide
+            pcall(function() p.CanCollide = false end)
+        end
+    end
+    return function()
+        for p, v in pairs(orig) do
+            pcall(function() if p.Parent then p.CanCollide = v end end)
+        end
+        table.clear(orig)
+    end
 end
 
 local function removeAllTools()
@@ -359,70 +381,209 @@ local function logKill(msg)
     local s = tostring(msg)
     S.lastLog = s
     table.insert(S.killLog, 1, string.format("[%s] %s", os.date("%H:%M:%S"), s))
-    if #S.killLog > 20 then table.remove(S.killLog) end
+    if #S.killLog > 25 then table.remove(S.killLog) end
     print("[APEX] " .. s)
 end
 
 local function killGiveToTarget(target)
-    if not target or not target.Character then logKill("G1: invalid target") return false end
+    if not target or not target.Character then logKill("G: invalid target") return false end
     local tHRP = target.Character:FindFirstChild("HumanoidRootPart")
     local tHum = target.Character:FindFirstChildOfClass("Humanoid")
-    if not tHRP or not tHum then logKill("G1: target no parts") return false end
+    if not tHRP or not tHum then logKill("G: target no parts") return false end
+    if tHum.Health <= 0 then logKill("G: already dead") return true end
     local trig = getPlayerTrigRemote()
-    if not trig then logKill("G1: PlayerTrigEvent missing") return false end
+    if not trig then logKill("G: PlayerTrigEvent missing") return false end
     local toolName = S.killTool or "Couch"
     pcall(function() trig:FireServer("ToolGiveToServer", target, toolName) end)
-    task.wait(0.6)
+    task.wait(0.4)
     local startHP = tHum.Health
-    local endTime = tick() + 8
     local cd
-    for _, d in ipairs(target.Character:GetDescendants()) do
-        if d:IsA("ClickDetector") then cd = d break end
-    end
-    while tick() < endTime do
+    local cdWait = tick() + 1.6
+    while tick() < cdWait and not cd do
         if not tHRP.Parent or tHum.Health <= 0 then
-            logKill(string.format("G1 %s (%s): %.0f->%.0f OK", target.Name, toolName, startHP, tHum.Health))
+            logKill(string.format("G %s (%s): %.0f->%.0f OK (early)", target.Name, toolName, startHP, tHum.Health))
             return true
         end
-        if cd then pcall(function() fireclickdetector(cd, 1, 1, tHRP.Position) end) end
-        task.wait(0.15)
+        for _, d in ipairs(target.Character:GetDescendants()) do
+            if d:IsA("ClickDetector") then cd = d break end
+        end
+        task.wait(0.1)
     end
-    logKill("G1 timeout")
+    if not cd then logKill("G: no ClickDetector after wait") return false end
+    local endTime = tick() + 7
+    while tick() < endTime do
+        if not tHRP.Parent or tHum.Health <= 0 then
+            logKill(string.format("G %s (%s): %.0f->%.0f OK", target.Name, toolName, startHP, tHum.Health))
+            return true
+        end
+        pcall(function() fireclickdetector(cd, 1, 1, tHRP.Position) end)
+        task.wait(0.12)
+    end
+    logKill("G: timeout")
     return false
 end
 
-local function killSmart(target, interval)
+local function _killSmartCore(target, interval)
     if not target or not target.Character then logKill("K: invalid target") return false end
-    local tHRP = target.Character:FindFirstChild("HumanoidRootPart")
-    local tHum = target.Character:FindFirstChildOfClass("Humanoid")
+    local tChar = target.Character
+    local tHRP = tChar:FindFirstChild("HumanoidRootPart")
+    local tHum = tChar:FindFirstChildOfClass("Humanoid")
     if not tHRP or not tHum then logKill("K: target no parts") return false end
+    if tHum.Health <= 0 then logKill("K: already dead") return true end
+
     local lc = getChar()
     local lHRP = lc and lc:FindFirstChild("HumanoidRootPart")
     local lHum = lc and lc:FindFirstChildOfClass("Humanoid")
     if not lHRP or not lHum then logKill("K: local parts missing") return false end
 
     local safeCF = lHRP.CFrame
+
     local toolName, source = ensureKillTool(S.killTool or "Couch")
     if not toolName then
         logKill("K: no kill tool available")
         return false
     end
-    logKill(string.format("K: using %s (%s)", toolName, source))
+    logKill(string.format("K: tool=%s (%s)", toolName, source))
     task.wait(0.2)
 
-    local offsetY = S.couchOffset
-    local offCF = CFrame.new(0, offsetY, 0)
+    local restoreCollide = tempNoclip(lc)
+
     local startHP = tHum.Health
-    local endTime = tick() + 10
+    local endTime = tick() + 8
     local sitDetected = false
     local reequipCD = 0
+    local baseOff = S.couchOffset
 
     while tick() < endTime do
         if not tHRP.Parent or tHum.Health <= 0 then
-            logKill(string.format("K %s: %.0f->%.0f OK (died during TP)", target.Name, startHP, tHum.Health))
+            restoreCollide()
             if lHRP and lHRP.Parent then pcall(function() lHRP.CFrame = safeCF end) end
+            logKill(string.format("K %s: %.0f->%.0f OK (died during TP)", target.Name, startHP, tHum.Health))
             return true
         end
+
+        if lHum.Sit then pcall(function() lHum.Sit = false end) end
+
+        if tick() - reequipCD > 0.5 then
+            local cur = getChar()
+            if cur and not cur:FindFirstChild(toolName) then
+                local bp = LP:FindFirstChild("Backpack")
+                local bpt = bp and bp:FindFirstChild(toolName)
+                if bpt then pcall(function() lHum:EquipTool(bpt) end) end
+            end
+            reequipCD = tick()
+        end
+
+        local jx = (math.random() - 0.5) * 0.3
+        local jz = (math.random() - 0.5) * 0.3
+        local goal = tHRP.CFrame * CFrame.new(jx, baseOff, jz)
+        pcall(function() lHRP.CFrame = goal end)
+        task.wait(interval or 0.03)
+
+        if tHum.SeatPart then
+            sitDetected = true
+            break
+        end
+    end
+
+    restoreCollide()
+
+    if lHRP and lHRP.Parent then pcall(function() lHRP.CFrame = safeCF end) end
+    task.wait(0.05)
+    if lHRP and lHRP.Parent then pcall(function() lHRP.CFrame = safeCF end) end
+
+    if not sitDetected then
+        logKill("K: target never sat -> Give fallback")
+        return killGiveToTarget(target)
+    end
+
+    if not tHRP.Parent or tHum.Health <= 0 then
+        logKill(string.format("K %s: %.0f->%.0f OK", target.Name, startHP, tHum.Health))
+        return true
+    end
+
+    local seatPart = tHum.SeatPart
+    pcall(function()
+        tHum.Sit = false
+        tHum:ChangeState(Enum.HumanoidStateType.Jumping)
+    end)
+    task.wait(0.08)
+
+    if tHum.Sit and seatPart and seatPart.Parent then
+        pcall(function() seatPart.Anchored = true end)
+        pcall(function() seatPart.CFrame = VOID_CF end)
+        task.wait(0.05)
+        pcall(function() seatPart.Anchored = false end)
+    end
+
+    pcall(function() tHRP.Anchored = true end)
+    pcall(function() tHRP.CFrame = VOID_CF end)
+    task.wait(0.1)
+    pcall(function() tHRP.Anchored = false end)
+
+    for i = 1, 3 do
+        task.wait(0.12)
+        if not tHRP.Parent or tHum.Health <= 0 then break end
+        pcall(function() tHRP.CFrame = CFrame.new(0, -15000 - i * 1000, 0) end)
+        task.wait(0.05)
+    end
+
+    local deathEnd = tick() + 2.5
+    while tick() < deathEnd do
+        if not tHRP.Parent or tHum.Health <= 0 then
+            logKill(string.format("K %s (%s): %.0f->%.0f OK", target.Name, toolName, startHP, tHum.Health))
+            return true
+        end
+        task.wait(0.1)
+    end
+
+    logKill(string.format("K %s: still alive (%.0f HP)", target.Name, tHum.Health))
+    return false
+end
+
+local function killSmart(target, interval)
+    S.killInProgress = true
+    local ok, res = pcall(_killSmartCore, target, interval)
+    S.killInProgress = false
+    if not ok then
+        logKill("K: error " .. tostring(res))
+        return false
+    end
+    return res
+end
+
+local function bringSmart(target)
+    if not target or not target.Character then logKill("BR: invalid target") return false end
+    local tChar = target.Character
+    local tHRP = tChar:FindFirstChild("HumanoidRootPart")
+    local tHum = tChar:FindFirstChildOfClass("Humanoid")
+    if not tHRP or not tHum then logKill("BR: target no parts") return false end
+    if tHum.Health <= 0 then logKill("BR: target dead") return false end
+
+    local lc = getChar()
+    local lHRP = lc and lc:FindFirstChild("HumanoidRootPart")
+    local lHum = lc and lc:FindFirstChildOfClass("Humanoid")
+    if not lHRP or not lHum then logKill("BR: local missing") return false end
+    local myCF = lHRP.CFrame
+
+    local toolName, source = ensureKillTool(S.killTool or "Couch")
+    if not toolName then
+        logKill("BR: no tool available")
+        return false
+    end
+    logKill(string.format("BR: tool=%s (%s)", toolName, source))
+    task.wait(0.2)
+
+    S.killInProgress = true
+    local restoreCollide = tempNoclip(lc)
+
+    local endTime = tick() + 8
+    local sat = false
+    local reequipCD = 0
+    local baseOff = S.couchOffset
+
+    while tick() < endTime do
+        if not tHRP.Parent then break end
         if lHum.Sit then pcall(function() lHum.Sit = false end) end
         if tick() - reequipCD > 0.5 then
             local cur = getChar()
@@ -433,76 +594,47 @@ local function killSmart(target, interval)
             end
             reequipCD = tick()
         end
-        pcall(function() lHRP.CFrame = tHRP.CFrame * offCF end)
-        task.wait(interval or 0.03)
-        if tHum.SeatPart then
-            sitDetected = true
-            break
-        end
-    end
-
-    if not sitDetected then
-        logKill("K: target never sat (timeout)")
-        if lHRP and lHRP.Parent then pcall(function() lHRP.CFrame = safeCF end) end
-        return false
-    end
-
-    task.wait(0.08)
-    pcall(function() tHRP.CFrame = S.zeroPos end)
-    task.wait(0.06)
-    pcall(function() tHRP.CFrame = S.voidPos end)
-    task.wait(0.1)
-    pcall(function() if tHum then tHum.Sit = false end end)
-    task.wait(0.05)
-    if lHRP and lHRP.Parent then pcall(function() lHRP.CFrame = safeCF end) end
-    task.wait(0.6)
-    if lHRP and lHRP.Parent then pcall(function() lHRP.CFrame = safeCF end) end
-
-    if not tHRP.Parent or tHum.Health <= 0 then
-        logKill(string.format("K %s (%s): %.0f->%.0f OK", target.Name, toolName, startHP, tHum.Health))
-        return true
-    end
-    logKill(string.format("K %s: still alive (%.0f HP)", target.Name, tHum.Health))
-    return false
-end
-
-local function bringSmart(target)
-    if not target or not target.Character then logKill("BR: invalid target") return false end
-    local tHRP = target.Character:FindFirstChild("HumanoidRootPart")
-    local tHum = target.Character:FindFirstChildOfClass("Humanoid")
-    if not tHRP or not tHum then logKill("BR: target no parts") return false end
-    local lHRP = getHRP()
-    if not lHRP then logKill("BR: local missing") return false end
-    local myCF = lHRP.CFrame
-    local toolName, source = ensureKillTool(S.killTool or "Couch")
-    if not toolName then
-        logKill("BR: no tool available")
-        return false
-    end
-    logKill(string.format("BR: using %s (%s)", toolName, source))
-    task.wait(0.2)
-    local offCF = CFrame.new(0, S.couchOffset, 0)
-    local endTime = tick() + 8
-    local sat = false
-    while tick() < endTime do
         if tHum.Sit then sat = true break end
-        if not tHRP.Parent then break end
-        pcall(function() lHRP.CFrame = tHRP.CFrame * offCF end)
+        local jx = (math.random() - 0.5) * 0.3
+        local jz = (math.random() - 0.5) * 0.3
+        pcall(function() lHRP.CFrame = tHRP.CFrame * CFrame.new(jx, baseOff, jz) end)
         task.wait(0.05)
     end
-    if sat then
-        pcall(function() lHRP.CFrame = myCF end)
-        task.wait(0.15)
-        pcall(function() tHum.Sit = false end)
-        pcall(function() tHum:ChangeState(Enum.HumanoidStateType.Jumping) end)
-        pcall(function()
-            if tHRP and tHRP.Parent then tHRP.CFrame = myCF * CFrame.new(0, 0, 4) end
-        end)
-        logKill("BR: " .. target.Name .. " brought")
-        return true
+
+    restoreCollide()
+
+    if lHRP and lHRP.Parent then pcall(function() lHRP.CFrame = myCF end) end
+    task.wait(0.05)
+    if lHRP and lHRP.Parent then pcall(function() lHRP.CFrame = myCF end) end
+
+    if not sat then
+        S.killInProgress = false
+        logKill("BR: target never sat")
+        return false
     end
-    logKill("BR: did not sit")
-    return false
+
+    local seatPart = tHum.SeatPart
+    pcall(function()
+        tHum.Sit = false
+        tHum:ChangeState(Enum.HumanoidStateType.Jumping)
+    end)
+    task.wait(0.08)
+
+    if tHum.Sit and seatPart and seatPart.Parent then
+        pcall(function() seatPart.Anchored = true end)
+        pcall(function() seatPart.CFrame = myCF * CFrame.new(0, 0, 4) end)
+        task.wait(0.05)
+        pcall(function() seatPart.Anchored = false end)
+    end
+
+    pcall(function() tHRP.Anchored = true end)
+    pcall(function() tHRP.CFrame = myCF * CFrame.new(0, 0, 4) end)
+    task.wait(0.1)
+    pcall(function() tHRP.Anchored = false end)
+
+    S.killInProgress = false
+    logKill("BR: " .. target.Name .. " brought")
+    return true
 end
 
 local function cleanupFly()
@@ -659,13 +791,129 @@ pcall(function() if type(Airflow.PreloadIcons) == "function" then Airflow:Preloa
 
 local Window = Airflow:CreateWindow({
     Name = "APEX HUB",
-    LoadingSubtitle = "v8.3 - " .. LP.Name,
+    LoadingSubtitle = "v8.5 - " .. LP.Name,
     ToggleKey = Enum.KeyCode.RightShift,
     Icon = "crown",
-    Size = UDim2.fromOffset(860, 640),
-    Width = 860,
-    Height = 640,
+    Size = UDim2.fromOffset(S.winWidth, S.winHeight),
+    Width = S.winWidth,
+    Height = S.winHeight,
 })
+
+local winResize = { frame = nil, sg = nil, uiscale = nil }
+
+local function findWindowFrameAndGui()
+    if winResize.frame and winResize.frame.Parent then return winResize.frame, winResize.sg end
+    for _, key in ipairs({"Frame", "Main", "Container", "Holder", "MainFrame", "GuiFrame", "Root", "ScreenGui"}) do
+        local ok, obj = pcall(function() return Window[key] end)
+        if ok and obj and typeof(obj) == "Instance" then
+            if obj:IsA("GuiObject") then
+                winResize.frame = obj
+                local cur = obj
+                while cur and cur.Parent and not cur:IsA("ScreenGui") do cur = cur.Parent end
+                if cur and cur:IsA("ScreenGui") then winResize.sg = cur end
+                return winResize.frame, winResize.sg
+            elseif obj:IsA("ScreenGui") then
+                winResize.sg = obj
+            end
+        end
+    end
+    local screens = {}
+    pcall(function()
+        if type(gethui) == "function" then
+            for _, obj in ipairs(gethui():GetChildren()) do
+                if obj:IsA("ScreenGui") then table.insert(screens, obj) end
+            end
+        end
+    end)
+    pcall(function()
+        local pg = LP:FindFirstChild("PlayerGui")
+        if pg then
+            for _, obj in ipairs(pg:GetChildren()) do
+                if obj:IsA("ScreenGui") and not table.find(screens, obj) then
+                    table.insert(screens, obj)
+                end
+            end
+        end
+    end)
+    if not winResize.sg then
+        for _, sg in ipairs(screens) do
+            local nm = sg.Name:lower()
+            if nm:find("airflow") or nm:find("apex") then
+                winResize.sg = sg
+                break
+            end
+        end
+    end
+    if not winResize.sg then
+        for _, sg in ipairs(screens) do
+            for _, d in ipairs(sg:GetDescendants()) do
+                if d:IsA("TextLabel") and d.Text == "APEX HUB" then
+                    winResize.sg = sg
+                    break
+                end
+            end
+            if winResize.sg then break end
+        end
+    end
+    if not winResize.sg then return nil, nil end
+    local best
+    for _, d in ipairs(winResize.sg:GetDescendants()) do
+        if d:IsA("Frame") then
+            local sx, sy = d.Size.X.Offset, d.Size.Y.Offset
+            if sx > 300 and sy > 200 then
+                if not best or (sx * sy > best.Size.X.Offset * best.Size.Y.Offset) then
+                    best = d
+                end
+            end
+        end
+    end
+    winResize.frame = best
+    return best, winResize.sg
+end
+
+local function applyWindowSize(w, h)
+    w = math.clamp(math.floor(w + 0.5), 300, 2000)
+    h = math.clamp(math.floor(h + 0.5), 250, 1400)
+    for _, m in ipairs({"SetSize", "Resize", "SetWindowSize", "ResizeWindow", "SetDimensions"}) do
+        if type(Window[m]) == "function" then
+            local ok = pcall(function() Window[m](Window, UDim2.fromOffset(w, h)) end)
+            if ok then return true, "method:" .. m end
+        end
+    end
+    local frame = findWindowFrameAndGui()
+    if frame then
+        local ok = pcall(function() frame.Size = UDim2.fromOffset(w, h) end)
+        if ok then return true, "frame" end
+    end
+    return false, "no method found"
+end
+
+local function applyUIScale(scale)
+    scale = math.clamp(scale, 0.4, 1.6)
+    local _, sg = findWindowFrameAndGui()
+    if not sg then return false, "sg not found" end
+    if not winResize.uiscale or not winResize.uiscale.Parent then
+        local us = sg:FindFirstChild("APEX_UIScale")
+        if not us then
+            us = Instance.new("UIScale")
+            us.Name = "APEX_UIScale"
+            us.Parent = sg
+        end
+        winResize.uiscale = us
+    end
+    local ok = pcall(function() winResize.uiscale.Scale = scale end)
+    if ok then return true, "ok" end
+    return false, "set failed"
+end
+
+local function fitToScreen()
+    local cam = workspace.CurrentCamera
+    if not cam then return 860, 640 end
+    local vp = cam.ViewportSize
+    local w = math.clamp(vp.X - 40, 340, 1400)
+    local h = math.clamp(vp.Y - 60, 300, 900)
+    return w, h
+end
 
 local PlayerTab, TeleportTab, VisualsTab, TrollTab, KillTab, AvatarTab, HouseTab, MusicTab, ProtectionTab, MiscTab
 local targetDropdown, killTargetDropdown
@@ -1156,7 +1404,7 @@ local okUI, errUI = pcall(function()
     })
     KillBox:CreateDropdown({
         Name = "Kill Method",
-        Desc = "Choose kill method",
+        Desc = "Smart = auto-fallback",
         Options = {"Smart TP Void", "Smart TP Void (Fast)", "Give Tool to Target"},
         Default = "Smart TP Void",
         Callback = function(v) S.killMethod = tostring(v) logKill("Method: " .. S.killMethod) end,
@@ -1169,7 +1417,7 @@ local okUI, errUI = pcall(function()
         Default = S.couchOffset,
         Callback = function(v) S.couchOffset = v end,
     })
-    KillBox:CreateButton({ Name = "Kill Target", Desc = "Smart kill on selected", Callback = function()
+    KillBox:CreateButton({ Name = "Kill Target", Desc = "Smart kill with safety", Callback = function()
         local t = S.target
         if not t then
             notify({ Title = "Kill", Content = "Select target first", Type = "warning" })
@@ -1187,7 +1435,7 @@ local okUI, errUI = pcall(function()
             notify({ Title = "Kill", Content = ok and ("Killed " .. t.Name) or ("Failed: " .. tostring(S.lastLog)), Type = ok and "success" or "error" })
         end)
     end })
-    KillBox:CreateButton({ Name = "Kill All", Desc = "Kill everyone (reuses tool)", Callback = function()
+    KillBox:CreateButton({ Name = "Kill All", Desc = "Kill everyone (safe, sequential)", Callback = function()
         task.spawn(function()
             local fast = S.killMethod == "Smart TP Void (Fast)"
             local interval = fast and 0.01 or 0.03
@@ -1195,6 +1443,11 @@ local okUI, errUI = pcall(function()
             local k = 0
             for _, p in ipairs(Players:GetPlayers()) do
                 if p ~= LP and p.Character then
+                    local h = getHum()
+                    if not h or h.Health <= 0 then
+                        logKill("Kill All: local dead, stopping")
+                        break
+                    end
                     n = n + 1
                     local ok = false
                     if S.killMethod == "Give Tool to Target" then
@@ -1203,7 +1456,7 @@ local okUI, errUI = pcall(function()
                         ok = killSmart(p, interval)
                     end
                     if ok then k = k + 1 end
-                    task.wait(0.4)
+                    task.wait(0.6)
                 end
             end
             if n > 0 then notify({ Title = "Kill All", Content = k .. "/" .. n .. " killed", Type = "warning" }) end
@@ -1404,17 +1657,17 @@ local okUI, errUI = pcall(function()
             if not r then return end
             local h = getHum()
             local now = os.clock()
-            if S.antiVoid and r.Position.Y < -60 then
+            if S.antiVoid and r.Position.Y < -60 and not S.killInProgress then
                 r.CFrame = CFrame.new(0, 65, 0)
                 r.AssemblyLinearVelocity = Vector3.zero
             end
-            if S.antiFling then
+            if S.antiFling and not S.killInProgress then
                 local v = r.AssemblyLinearVelocity
                 if v.Magnitude > 350 then r.AssemblyLinearVelocity = v * 0.04 end
             end
-            if S.antiSit and h and h.Sit then h.Sit = false end
+            if S.antiSit and h and h.Sit and not S.killInProgress then h.Sit = false end
             if S.antiRagdoll and h and h.PlatformStand then pcall(function() h.PlatformStand = false end) end
-            if S.antiFreeze and r.Anchored then r.Anchored = false end
+            if S.antiFreeze and r.Anchored and not S.killInProgress then r.Anchored = false end
             if S.antiInvis and not S.inv then
                 local c = getChar()
                 if c then
@@ -1425,7 +1678,7 @@ local okUI, errUI = pcall(function()
                     end
                 end
             end
-            if S.antiCar then
+            if S.antiCar and not S.killInProgress then
                 local v = r.AssemblyLinearVelocity
                 if v.Magnitude > 450 then r.AssemblyLinearVelocity = Vector3.zero end
             end
@@ -1442,7 +1695,7 @@ local okUI, errUI = pcall(function()
                     h.JumpPower = S.jmp
                 end)
             end
-            if S.antiTP or S.antiBring then
+            if (S.antiTP or S.antiBring) and not S.killInProgress then
                 if S.lastSafeFramePos and S.lastSafeFrameTime then
                     local dt = now - S.lastSafeFrameTime
                     if dt > 0 and dt < 0.15 then
@@ -1693,6 +1946,73 @@ local okUI, errUI = pcall(function()
         local ok, err = giveSelfTool("Ball")
         notify({ Title = "Tool", Content = ok and "Ball" or tostring(err), Type = ok and "success" or "error" })
     end })
+
+    local UISettingsBox = MiscTab:CreateGroupbox({ Name = "UI Settings", Side = "Left" })
+    UISettingsBox:CreateSlider({
+        Name = "Window Width",
+        Desc = "UI width in pixels",
+        Min = 400,
+        Max = 1400,
+        Default = S.winWidth,
+        Callback = function(v)
+            S.winWidth = v
+            local ok, src = applyWindowSize(v, S.winHeight)
+            if not ok then
+                notify({ Title = "UI", Content = "Resize failed: " .. tostring(src), Type = "warning", Duration = 3 })
+            end
+        end,
+    })
+    UISettingsBox:CreateSlider({
+        Name = "Window Height",
+        Desc = "UI height in pixels",
+        Min = 300,
+        Max = 1000,
+        Default = S.winHeight,
+        Callback = function(v)
+            S.winHeight = v
+            local ok, src = applyWindowSize(S.winWidth, v)
+            if not ok then
+                notify({ Title = "UI", Content = "Resize failed: " .. tostring(src), Type = "warning", Duration = 3 })
+            end
+        end,
+    })
+    UISettingsBox:CreateSlider({
+        Name = "UI Scale",
+        Desc = "Proportional scale (mobile)",
+        Min = 0.5,
+        Max = 1.5,
+        Default = S.uiScale,
+        Callback = function(v)
+            S.uiScale = v
+            local ok, src = applyUIScale(v)
+            if not ok then
+                notify({ Title = "UI", Content = "Scale failed: " .. tostring(src), Type = "warning", Duration = 3 })
+            end
+        end,
+    })
+    UISettingsBox:CreateButton({
+        Name = "Fit to Screen",
+        Desc = "Auto-size for current device",
+        Callback = function()
+            local w, h = fitToScreen()
+            S.winWidth = w
+            S.winHeight = h
+            applyWindowSize(w, h)
+            notify({ Title = "UI", Content = "Fitted: " .. w .. "x" .. h, Type = "success" })
+        end,
+    })
+    UISettingsBox:CreateButton({
+        Name = "Reset UI Size",
+        Desc = "Default 860x640 scale 1.0",
+        Callback = function()
+            S.winWidth = 860
+            S.winHeight = 640
+            S.uiScale = 1.0
+            applyWindowSize(860, 640)
+            applyUIScale(1.0)
+            notify({ Title = "UI", Content = "Reset to default", Type = "success" })
+        end,
+    })
 end)
 
 if not okUI then
@@ -1796,6 +2116,7 @@ _G.ApexBH_Cleanup = function()
     S.antiKick = false
     S.antiJump = false
     S.autoUnban = false
+    S.killInProgress = false
     S.noclip = false
     if S.noclipConn then pcall(function() S.noclipConn:Disconnect() end) S.noclipConn = nil end
     if S.unbanConn then pcall(function() S.unbanConn:Disconnect() end) S.unbanConn = nil end
@@ -1837,6 +2158,9 @@ _G.ApexBH_Cleanup = function()
         if ch.Name:sub(1, 5) == "APEX_" then pcall(function() ch:Destroy() end) end
     end
     pcall(function()
+        if winResize.uiscale and winResize.uiscale.Parent then winResize.uiscale:Destroy() end
+    end)
+    pcall(function()
         if type(Airflow.Destroy) == "function" then Airflow:Destroy()
         elseif type(Window.Destroy) == "function" then Window:Destroy() end
     end)
@@ -1845,7 +2169,7 @@ end
 
 notify({
     Title = "APEX HUB",
-    Content = "v8.3 Loaded - " .. LP.Name,
+    Content = "v8.5 Loaded - " .. LP.Name,
     Duration = 4,
     Type = "success",
 })

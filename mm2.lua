@@ -1,9 +1,18 @@
--- APEX MM2 v3 - Airflow UI + Pulse FovRenderer
--- Base: user's APEX MM2 v2
--- New from Pulse Hub (open source): FovRenderer (5 styles + smoothing + lock color)
 if _G.ApexMM2_Cleanup then pcall(_G.ApexMM2_Cleanup) end
 
-local Airflow = loadstring(game:HttpGet("https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau"))()
+local Airflow
+do
+    local urls = {
+        "https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau",
+        "https://raw.githubusercontent.com/PookiePepelsss/Airflow-UI/refs/heads/main/Source.luau",
+    }
+    for _, u in ipairs(urls) do
+        local ok, lib = pcall(function() return loadstring(game:HttpGet(u))() end)
+        if ok and type(lib) == "table" and type(lib.CreateWindow) == "function" then Airflow = lib break end
+    end
+    if not Airflow then error("Airflow load failed") end
+end
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
@@ -19,212 +28,46 @@ do
     local ok, h = pcall(function() if type(gethui) == "function" then return gethui() end end)
     if ok and h then HOST = h else HOST = CoreGui end
     if not HOST then HOST = LP:WaitForChild("PlayerGui", 10) end
-    if not HOST then HOST = LP:FindFirstChild("PlayerGui") end
+end
+
+local Octree
+do
+    local ok, res = pcall(function()
+        return loadstring(game:HttpGet("https://raw.githubusercontent.com/Sleitnick/rbxts-octo-tree/main/src/init.lua", true))()
+    end)
+    if ok and res then Octree = res end
 end
 
 local S = {
-    -- Aim / Sheriff
     aim = false, aimPart = "Head", aimFov = 200, aimWall = true, aimPred = true,
-    aimFovCircle = false, fovObj = nil,
-    fovStyle = "Glow", fovFill = false, fovFillStrength = 12,
+    aimFovCircle = false, fovStyle = "Glow", fovFill = false, fovFillStrength = 12,
     fovTransparency = 20, fovAnimated = true,
     fovColor = Color3.fromRGB(120, 220, 255),
     fovLockColor = Color3.fromRGB(255, 255, 255),
     fovInstance = nil, fovConn = nil,
     autoShoot = false,
-    -- Murderer
     knifeAim = false, knifeAuto = false, knifeRange = 70, knifeMax = 250, knifePred = true,
     aura = false, auraR = 20, autoKill = false, killAll = false,
-    -- ESP
     esp = false, chams = false, arrow = false, roleColor = true,
     espCache = {}, arrowBB = nil,
-    -- Farm
     coin = false, box = false, boxType = "Christmas2026Box",
-    -- Movement
     fly = false, flySpd = 100, flyVel = nil, flyGyro = nil,
     noclip = false, noclipConn = nil, noclipSaved = {},
     invis = false, invisHB = nil, invisReal = nil,
     bhop = false, bhopPower = 5, bhopSpd = 0, bhopG = false,
     spin = false, spinTrack = nil, spinAngle = 0, spinMode = "Helicopter",
-    -- Anti-Aim
     aaOn = false, aaPower = 5, aaDir = "Random", savedVel = nil, savedDir = nil,
-    -- Misc
     antiFling = false, antiCoin = false, god = false,
     infJump = false, speed = 16, jump = 50,
-    -- Internal
     conns = {}, loops = {}, tracked = {},
     hookInstalled = false, namecallInstalled = false,
     lastShot = 0, lastThrow = 0, lastSwing = 0,
-    log = {},
-    roles = {}, myRole = "?", murderer = nil,
+    log = {}, roles = {}, myRole = "?", murderer = nil,
+    octree = Octree and Octree.new() or nil,
+    coinContainer = nil, touchedCoins = {}, posConns = {},
+    farmThread = nil, farmRunning = false,
 }
 
--- =========================================================================
--- FOV RENDERER (ported from Pulse Hub, Nova-independent)
--- =========================================================================
-local FovRenderer = {}
-
-function FovRenderer.render(context, item, radius, color, lockColor, locked, filled, fillStrength, style, animated, delta, opacity, rotation)
-    local environment = context.environment
-    local math = environment.math
-    radius = math.max(2, radius)
-    local smoothing = 1 - math.exp(-delta * 16)
-    item.radius = item.radius or radius
-    item.radius += (radius - item.radius) * smoothing
-    radius = item.radius
-    local target = locked and 1 or 0
-    item.lock += (target - item.lock) * smoothing
-
-    if rotation ~= nil then item.spin = rotation end
-    if rotation == nil and animated then item.spin = (item.spin + delta * 75) % 360 end
-
-    local currentColor = color:Lerp(lockColor, item.lock * 0.42)
-    local diameter = radius * 2
-    local coreThickness = 1.6 + item.lock * 0.77
-    local gradient = style == "Gradient"
-    local glow = style == "Glow" or gradient
-    local dashed = style == "Dashed"
-    local classic = style == "Classic"
-    local white = environment.Color3.new(1, 1, 1)
-    local black = environment.Color3.new(0, 0, 0)
-
-    item.fill.Visible = filled and true or false
-    if filled then
-        local strength = math.clamp((environment.tonumber(fillStrength) or 10) / 100 * (1 + item.lock * 0.35), 0, 0.9)
-        local keypoint = environment.NumberSequenceKeypoint.new
-        item.fill.Size = environment.UDim2.fromOffset(diameter, diameter)
-        item.fill.BackgroundColor3 = currentColor
-        item.fill.BackgroundTransparency = 0
-        item.fillGradient.Rotation = 90
-        item.fillGradient.Transparency = environment.NumberSequence.new({
-            keypoint(0, 1 - strength * 0.55), keypoint(0.5, 1 - strength), keypoint(1, 1 - strength * 0.55),
-        })
-    end
-
-    item.base.Visible = style ~= "Glow"
-    item.base.Size = environment.UDim2.fromOffset(diameter, diameter)
-    item.baseStroke.Color = currentColor
-    item.baseStroke.Thickness = classic and 1.5 or 1
-    item.baseStroke.Transparency = 1 - opacity * (classic and 1 or (dashed and 0.18 or 0.3))
-
-    item.shade.Visible = not (classic or dashed)
-    item.shade.Size = environment.UDim2.fromOffset(math.max(2, diameter - coreThickness - 2), math.max(2, diameter - coreThickness - 2))
-    item.shadeStroke.Color = black
-    item.shadeStroke.Thickness = coreThickness + 2
-    item.shadeStroke.Transparency = 1 - opacity * (gradient and 0.14 or 0.26)
-
-    item.core.Visible = not (classic or dashed)
-    item.core.Size = environment.UDim2.fromOffset(math.max(2, diameter - coreThickness), math.max(2, diameter - coreThickness))
-    item.coreStroke.Color = white
-    item.coreStroke.Thickness = coreThickness
-    item.coreStroke.Transparency = 1 - opacity
-    local colorPoint = environment.ColorSequenceKeypoint.new
-    local middleColor = gradient and environment.Color3.new(0.12, 0.55, 1) or currentColor:Lerp(white, 0.55)
-    item.coreGradient.Color = environment.ColorSequence.new({colorPoint(0, currentColor), colorPoint(0.5, middleColor), colorPoint(1, currentColor)})
-    item.coreGradient.Rotation = item.spin
-    if gradient then
-        local numberPoint = environment.NumberSequenceKeypoint.new
-        item.coreGradient.Transparency = environment.NumberSequence.new({numberPoint(0, 0), numberPoint(0.5, 0.92), numberPoint(1, 0)})
-    else
-        item.coreGradient.Transparency = environment.NumberSequence.new(0)
-    end
-
-    FovRenderer._renderGlow(context, item, diameter, currentColor, opacity, glow, gradient)
-    FovRenderer._renderDashes(context, item, radius, currentColor, opacity, dashed)
-end
-
-function FovRenderer._renderGlow(context, item, diameter, color, opacity, visible, gradient)
-    local environment = context.environment
-    local intensity = opacity * (gradient and 0.55 or 1) * (1 + item.lock * 0.63)
-    for _, layer in ipairs(item.glow) do
-        layer.frame.Visible = visible
-        if not visible then continue end
-        local size = environment.math.max(2, diameter + layer.inset * 2)
-        layer.frame.Size = environment.UDim2.fromOffset(size, size)
-        layer.stroke.Color = color
-        layer.stroke.Thickness = layer.thickness * (1 + item.lock * 0.42)
-        layer.stroke.Transparency = environment.math.clamp(1 - (1 - layer.alpha) * intensity, 0, 1)
-    end
-end
-
-function FovRenderer._renderDashes(context, item, radius, color, opacity, visible)
-    local environment = context.environment
-    local math = environment.math
-    local count = visible and math.clamp(math.floor(2 * math.pi * radius / 16), 12, 72) or 0
-    while #item.dashes < count do
-        local dash = context.create("Frame", {
-            AnchorPoint = environment.Vector2.new(0.5, 0.5), BorderSizePixel = 0, ZIndex = 4,
-        }, item.holder)
-        context.create("UICorner", {CornerRadius = environment.UDim.new(1, 0)}, dash)
-        table.insert(item.dashes, dash)
-    end
-    for index, dash in ipairs(item.dashes) do
-        dash.Visible = index <= count
-        if index > count then continue end
-        local angle = (index - 1) * math.pi * 2 / count + math.rad(item.spin * 0.35)
-        dash.Size = environment.UDim2.fromOffset(math.max(3, math.pi * radius / count), 2 + item.lock * 0.77)
-        dash.Position = environment.UDim2.fromOffset(math.cos(angle) * radius, math.sin(angle) * radius)
-        dash.Rotation = math.deg(angle) + 90
-        dash.BackgroundColor3 = color
-        dash.BackgroundTransparency = 1 - opacity * 0.96
-    end
-end
-
-function FovRenderer.make(environment, create, parent)
-    local center = environment.Vector2.new(0.5, 0.5)
-    local position = environment.UDim2.fromScale(0.5, 0.5)
-    local holder = create("Frame", {
-        AnchorPoint = center, Position = position, Size = environment.UDim2.fromOffset(0, 0),
-        BackgroundTransparency = 1, BorderSizePixel = 0,
-    }, parent)
-    local fill = create("Frame", {AnchorPoint = center, Position = position, BorderSizePixel = 0, ZIndex = 1}, holder)
-    create("UICorner", {CornerRadius = environment.UDim.new(1, 0)}, fill)
-    local fillGradient = create("UIGradient", {}, fill)
-    local glow = {}
-    for _, settings in ipairs({{3, 0.72, 0}, {7, 0.87, 0}, {13, 0.945, 0}, {3, 0.8, -3}, {8, 0.925, -8}}) do
-        local frame, stroke = FovRenderer._circle(environment, create, holder, 2)
-        table.insert(glow, {frame = frame, stroke = stroke, thickness = settings[1], alpha = settings[2], inset = settings[3]})
-    end
-    local shade, shadeStroke = FovRenderer._circle(environment, create, holder, 3)
-    local base, baseStroke = FovRenderer._circle(environment, create, holder, 3)
-    local core, coreStroke = FovRenderer._circle(environment, create, holder, 4)
-    local coreGradient = create("UIGradient", {}, coreStroke)
-    return {holder = holder, fill = fill, fillGradient = fillGradient, glow = glow,
-        base = base, baseStroke = baseStroke, shade = shade, shadeStroke = shadeStroke,
-        core = core, coreStroke = coreStroke, coreGradient = coreGradient, dashes = {}, spin = 0, lock = 0}
-end
-
-function FovRenderer._circle(environment, create, parent, zIndex)
-    local frame = create("Frame", {
-        AnchorPoint = environment.Vector2.new(0.5, 0.5), Position = environment.UDim2.fromScale(0.5, 0.5),
-        BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = zIndex,
-    }, parent)
-    create("UICorner", {CornerRadius = environment.UDim.new(1, 0)}, frame)
-    local stroke = create("UIStroke", {
-        ApplyStrokeMode = environment.Enum.ApplyStrokeMode.Border,
-        LineJoinMode = environment.Enum.LineJoinMode.Round,
-    }, frame)
-    return frame, stroke
-end
-
-local fovEnv = {
-    math = math, Color3 = Color3, UDim2 = UDim2, UDim = UDim,
-    Vector2 = Vector2, Instance = Instance,
-    NumberSequence = NumberSequence, NumberSequenceKeypoint = NumberSequenceKeypoint,
-    ColorSequence = ColorSequence, ColorSequenceKeypoint = ColorSequenceKeypoint,
-    tonumber = tonumber, Enum = Enum,
-}
-local function fovCreate(className, properties, parent)
-    local object = Instance.new(className)
-    for key, value in pairs(properties) do object[key] = value end
-    object.Parent = parent
-    return object
-end
-local fovRenderer = FovRenderer.create(fovEnv, fovCreate)
-
--- =========================================================================
--- HELPERS
--- =========================================================================
 local function char() return LP.Character end
 local function hrp() local c = char() return c and c:FindFirstChild("HumanoidRootPart") end
 local function hum() local c = char() return c and c:FindFirstChildOfClass("Humanoid") end
@@ -253,71 +96,9 @@ local RC = {
 }
 local function rcol(r) return RC[r] or RC.Innocent end
 
--- =========================================================================
--- ROLE SYSTEM
--- =========================================================================
-local function initRoles()
-    local rem = RS:FindFirstChild("Remotes")
-    local gp = rem and rem:FindFirstChild("Gameplay")
-    if not gp then
-        task.spawn(function()
-            local t = 0
-            while not gp and t < 60 do
-                task.wait(1) t = t + 1
-                rem = RS:FindFirstChild("Remotes")
-                gp = rem and rem:FindFirstChild("Gameplay")
-            end
-            if gp then initRoles() end
-        end)
-        return
-    end
-    local rs = gp:FindFirstChild("RoleSelect")
-    if rs then
-        addConn(rs.OnClientEvent:Connect(function(...)
-            for _, arg in ipairs({...}) do
-                if type(arg) == "table" then
-                    for pl, r in pairs(arg) do
-                        local p = typeof(pl) == "Instance" and pl:IsA("Player") and pl
-                            or (type(pl) == "string" and Players:FindFirstChild(pl))
-                        if p then
-                            local rs2 = type(r) == "table" and tostring(r.Role or r) or tostring(r)
-                            S.roles[p] = rs2
-                            if p == LP then S.myRole = rs2 end
-                            if rs2 == "Murderer" and S.murderer ~= p then
-                                S.murderer = p
-                                log("Murderer: " .. p.Name)
-                            end
-                        end
-                    end
-                end
-            end
-        end))
-    end
-    local ks = gp:FindFirstChild("KillEvent")
-    if ks then
-        addConn(ks.OnClientEvent:Connect(function(_, role, _, pname)
-            if type(pname) == "string" and pname ~= "" then
-                local p = Players:FindFirstChild(pname)
-                if p then
-                    if role and role ~= "" then S.roles[p] = tostring(role) end
-                    task.delay(0.3, function() S.roles[p] = "Dead" end)
-                end
-            end
-        end))
-    end
-    local rst = gp:FindFirstChild("RoundStart")
-    if rst then
-        addConn(rst.OnClientEvent:Connect(function()
-            S.roles = {} S.myRole = "?" S.murderer = nil
-        end))
-    end
-end
-
 local function findTool(c, ...)
     if not c then return nil end
     local names = {...}
-    local first = c:FindFirstChild(names[1])
-    if first then return first end
     for _, t in ipairs(c:GetChildren()) do
         if t:IsA("Tool") then
             local ln = t.Name:lower()
@@ -336,10 +117,31 @@ local function myRole()
     return "Innocent"
 end
 
+local function updateRoles()
+    S.roles = {}
+    S.murderer = nil
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP then
+            local bp = p:FindFirstChildOfClass("Backpack")
+            local ch = p.Character
+            if findTool(bp, "Knife", "knife") or findTool(ch, "Knife", "knife") then
+                S.roles[p] = "Murderer"
+                S.murderer = p
+            elseif findTool(bp, "Gun", "gun", "revolver") or findTool(ch, "Gun", "gun", "revolver") then
+                S.roles[p] = "Sheriff"
+            else
+                S.roles[p] = "Innocent"
+            end
+        end
+    end
+    local r = myRole()
+    if r ~= "Innocent" then S.myRole = r end
+end
+
 local function getMurderer()
     if S.murderer and S.murderer.Parent then
         local h = S.murderer.Character and S.murderer.Character:FindFirstChildOfClass("Humanoid")
-        if h and h.Health > 0 and S.roles[S.murderer] ~= "Dead" then return S.murderer end
+        if h and h.Health > 0 then return S.murderer end
     end
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LP and S.roles[p] == "Murderer" then
@@ -367,9 +169,6 @@ local function closest(maxD, filterFn)
     return best, bd
 end
 
--- =========================================================================
--- SILENT AIM
--- =========================================================================
 local function aimPart(p)
     if not p or not p.Character then return nil end
     return p.Character:FindFirstChild(S.aimPart)
@@ -395,9 +194,7 @@ local function resolveAim()
     local pos = part.Position
     if S.aimPred then
         local root = t.Character:FindFirstChild("HumanoidRootPart")
-        if root then
-            pos = pos + root.AssemblyLinearVelocity * (getPing() + 0.05)
-        end
+        if root then pos = pos + root.AssemblyLinearVelocity * (getPing() + 0.05) end
     end
     return pos
 end
@@ -441,9 +238,7 @@ local function installNamecall()
                 if p and type(setargs) == "function" then
                     local c = char()
                     local head = c and (c:FindFirstChild("Head") or c:FindFirstChild("HumanoidRootPart"))
-                    if head then
-                        setargs(1, CFrame.new(head.Position, p), CFrame.new(p))
-                    end
+                    if head then setargs(1, CFrame.new(head.Position, p), CFrame.new(p)) end
                 end
             end
             return old(self, ...)
@@ -484,33 +279,157 @@ local function fireGun()
     return true
 end
 
--- =========================================================================
--- FOV RENDERER MANAGEMENT (replaces old updateFOV)
--- =========================================================================
+local FovRenderer = {}
+function FovRenderer.render(env, item, radius, color, lockColor, locked, filled, fillStrength, style, animated, delta, opacity)
+    local math = env.math
+    radius = math.max(2, radius)
+    local smoothing = 1 - math.exp(-delta * 16)
+    item.radius = item.radius or radius
+    item.radius += (radius - item.radius) * smoothing
+    radius = item.radius
+    local target = locked and 1 or 0
+    item.lock += (target - item.lock) * smoothing
+    if animated then item.spin = (item.spin + delta * 75) % 360 end
+    local currentColor = color:Lerp(lockColor, item.lock * 0.42)
+    local diameter = radius * 2
+    local coreThickness = 1.6 + item.lock * 0.77
+    local gradient = style == "Gradient"
+    local glow = style == "Glow" or gradient
+    local dashed = style == "Dashed"
+    local classic = style == "Classic"
+    local white = env.Color3.new(1, 1, 1)
+    local black = env.Color3.new(0, 0, 0)
+    item.fill.Visible = filled and true or false
+    if filled then
+        local strength = math.clamp((env.tonumber(fillStrength) or 10) / 100 * (1 + item.lock * 0.35), 0, 0.9)
+        local keypoint = env.NumberSequenceKeypoint.new
+        item.fill.Size = env.UDim2.fromOffset(diameter, diameter)
+        item.fill.BackgroundColor3 = currentColor
+        item.fill.BackgroundTransparency = 0
+        item.fillGradient.Rotation = 90
+        item.fillGradient.Transparency = env.NumberSequence.new({
+            keypoint(0, 1 - strength * 0.55), keypoint(0.5, 1 - strength), keypoint(1, 1 - strength * 0.55),
+        })
+    end
+    item.base.Visible = style ~= "Glow"
+    item.base.Size = env.UDim2.fromOffset(diameter, diameter)
+    item.baseStroke.Color = currentColor
+    item.baseStroke.Thickness = classic and 1.5 or 1
+    item.baseStroke.Transparency = 1 - opacity * (classic and 1 or (dashed and 0.18 or 0.3))
+    item.shade.Visible = not (classic or dashed)
+    item.shade.Size = env.UDim2.fromOffset(math.max(2, diameter - coreThickness - 2), math.max(2, diameter - coreThickness - 2))
+    item.shadeStroke.Color = black
+    item.shadeStroke.Thickness = coreThickness + 2
+    item.shadeStroke.Transparency = 1 - opacity * (gradient and 0.14 or 0.26)
+    item.core.Visible = not (classic or dashed)
+    item.core.Size = env.UDim2.fromOffset(math.max(2, diameter - coreThickness), math.max(2, diameter - coreThickness))
+    item.coreStroke.Color = white
+    item.coreStroke.Thickness = coreThickness
+    item.coreStroke.Transparency = 1 - opacity
+    local colorPoint = env.ColorSequenceKeypoint.new
+    local middleColor = gradient and env.Color3.new(0.12, 0.55, 1) or currentColor:Lerp(white, 0.55)
+    item.coreGradient.Color = env.ColorSequence.new({colorPoint(0, currentColor), colorPoint(0.5, middleColor), colorPoint(1, currentColor)})
+    item.coreGradient.Rotation = item.spin
+    if gradient then
+        local numberPoint = env.NumberSequenceKeypoint.new
+        item.coreGradient.Transparency = env.NumberSequence.new({numberPoint(0, 0), numberPoint(0.5, 0.92), numberPoint(1, 0)})
+    else
+        item.coreGradient.Transparency = env.NumberSequence.new(0)
+    end
+    for _, layer in ipairs(item.glow) do
+        layer.frame.Visible = glow
+        if glow then
+            local size = math.max(2, diameter + layer.inset * 2)
+            layer.frame.Size = env.UDim2.fromOffset(size, size)
+            layer.stroke.Color = currentColor
+            layer.stroke.Thickness = layer.thickness * (1 + item.lock * 0.42)
+            layer.stroke.Transparency = math.clamp(1 - (1 - layer.alpha) * opacity * (gradient and 0.55 or 1) * (1 + item.lock * 0.63), 0, 1)
+        end
+    end
+    local count = dashed and math.clamp(math.floor(2 * math.pi * radius / 16), 12, 72) or 0
+    while #item.dashes < count do
+        local dash = env.create("Frame", {
+            AnchorPoint = env.Vector2.new(0.5, 0.5), BorderSizePixel = 0, ZIndex = 4,
+        }, item.holder)
+        env.create("UICorner", {CornerRadius = env.UDim.new(1, 0)}, dash)
+        table.insert(item.dashes, dash)
+    end
+    for index, dash in ipairs(item.dashes) do
+        dash.Visible = index <= count
+        if index <= count then
+            local angle = (index - 1) * math.pi * 2 / count + math.rad(item.spin * 0.35)
+            dash.Size = env.UDim2.fromOffset(math.max(3, math.pi * radius / count), 2 + item.lock * 0.77)
+            dash.Position = env.UDim2.fromOffset(math.cos(angle) * radius, math.sin(angle) * radius)
+            dash.Rotation = math.deg(angle) + 90
+            dash.BackgroundColor3 = currentColor
+            dash.BackgroundTransparency = 1 - opacity * 0.96
+        end
+    end
+end
+
+function FovRenderer._circle(env, parent, zIndex)
+    local frame = env.create("Frame", {
+        AnchorPoint = env.Vector2.new(0.5, 0.5), Position = env.UDim2.fromScale(0.5, 0.5),
+        BackgroundTransparency = 1, BorderSizePixel = 0, ZIndex = zIndex,
+    }, parent)
+    env.create("UICorner", {CornerRadius = env.UDim.new(1, 0)}, frame)
+    local stroke = env.create("UIStroke", {
+        ApplyStrokeMode = env.Enum.ApplyStrokeMode.Border,
+        LineJoinMode = env.Enum.LineJoinMode.Round,
+    }, frame)
+    return frame, stroke
+end
+
+local fovEnv = {
+    math = math, Color3 = Color3, UDim2 = UDim2, UDim = UDim,
+    Vector2 = Vector2, Instance = Instance,
+    NumberSequence = NumberSequence, NumberSequenceKeypoint = NumberSequenceKeypoint,
+    ColorSequence = ColorSequence, ColorSequenceKeypoint = ColorSequenceKeypoint,
+    tonumber = tonumber, Enum = Enum,
+}
+local function fovCreate(className, properties, parent)
+    local object = Instance.new(className)
+    for key, value in pairs(properties) do object[key] = value end
+    object.Parent = parent
+    return object
+end
+fovEnv.create = fovCreate
+
+local function fovMake()
+    local center = Vector2.new(0.5, 0.5)
+    local position = UDim2.fromScale(0.5, 0.5)
+    local holder = fovCreate("Frame", {
+        AnchorPoint = center, Position = position, Size = UDim2.fromOffset(0, 0),
+        BackgroundTransparency = 1, BorderSizePixel = 0,
+    }, HOST)
+    local fill = fovCreate("Frame", {AnchorPoint = center, Position = position, BorderSizePixel = 0, ZIndex = 1}, holder)
+    fovCreate("UICorner", {CornerRadius = UDim.new(1, 0)}, fill)
+    local fillGradient = fovCreate("UIGradient", {}, fill)
+    local glow = {}
+    for _, settings in ipairs({{3, 0.72, 0}, {7, 0.87, 0}, {13, 0.945, 0}, {3, 0.8, -3}, {8, 0.925, -8}}) do
+        local frame, stroke = FovRenderer._circle(fovEnv, holder, 2)
+        table.insert(glow, {frame = frame, stroke = stroke, thickness = settings[1], alpha = settings[2], inset = settings[3]})
+    end
+    local shade, shadeStroke = FovRenderer._circle(fovEnv, holder, 3)
+    local base, baseStroke = FovRenderer._circle(fovEnv, holder, 3)
+    local core, coreStroke = FovRenderer._circle(fovEnv, holder, 4)
+    local coreGradient = fovCreate("UIGradient", {}, coreStroke)
+    return {holder = holder, fill = fill, fillGradient = fillGradient, glow = glow,
+        base = base, baseStroke = baseStroke, shade = shade, shadeStroke = shadeStroke,
+        core = core, coreStroke = coreStroke, coreGradient = coreGradient, dashes = {}, spin = 0, lock = 0}
+end
+
 local function startFovRenderer()
     if S.fovInstance then return end
-    S.fovInstance = fovRenderer.make(HOST)
+    S.fovInstance = fovMake()
     S.fovConn = RunService.RenderStepped:Connect(function(delta)
-        if not S.fovInstance or not S.aimFovCircle or not S.aim then return end
+        if not S.fovInstance or not S.aimFovCircle then return end
         local locked = false
         if S.aim then
             local t = closest(S.aimFov / 10 * 3)
             locked = t ~= nil
         end
-        fovRenderer.render(
-            S.fovInstance,
-            S.aimFov / 2,
-            S.fovColor,
-            S.fovLockColor,
-            locked,
-            S.fovFill,
-            S.fovFillStrength,
-            S.fovStyle,
-            S.fovAnimated,
-            delta,
-            1 - S.fovTransparency / 100,
-            nil
-        )
+        FovRenderer.render(fovEnv, S.fovInstance, S.aimFov / 2, S.fovColor, S.fovLockColor, locked, S.fovFill, S.fovFillStrength, S.fovStyle, S.fovAnimated, delta, 1 - S.fovTransparency / 100)
     end)
     addConn(S.fovConn)
 end
@@ -523,9 +442,6 @@ local function stopFovRenderer()
     S.fovInstance = nil
 end
 
--- =========================================================================
--- KNIFE
--- =========================================================================
 local function equipKnife()
     local c = char() if not c then return nil end
     local k = findTool(c, "Knife", "knife")
@@ -567,9 +483,7 @@ local function findKnifeTarget()
                     if S.roles[p] == "Sheriff" or S.roles[p] == "Hero" then s = s + 50 end
                     if not bs or s > bs then
                         local pos = tr.Position
-                        if S.knifePred then
-                            pos = pos + tr.AssemblyLinearVelocity * (d / 96 + getPing() * 0.5)
-                        end
+                        if S.knifePred then pos = pos + tr.AssemblyLinearVelocity * (d / 96 + getPing() * 0.5) end
                         best, bs, bp, bd = p, s, pos, d
                     end
                 end
@@ -598,9 +512,6 @@ local function hitKnife(t)
     pcall(function() k:Activate() end)
 end
 
--- =========================================================================
--- ESP
--- =========================================================================
 local function espRemove(p)
     local e = S.espCache[p]
     if e then
@@ -736,29 +647,119 @@ local function arrowUpdate()
     S.arrowBB.Enabled = true
 end
 
--- =========================================================================
--- FARM
--- =========================================================================
-local function farmCoin()
-    if not S.coin then return end
-    local mr = hrp() if not mr then return end
-    for _, map in ipairs(workspace:GetChildren()) do
-        local cc = map:FindFirstChild("CoinContainer")
-        if cc then
-            local best, bd
-            for _, coin in ipairs(cc:GetChildren()) do
-                if coin:IsA("BasePart") and not coin:GetAttribute("Collected") then
-                    local d = (coin.Position - mr.Position).Magnitude
-                    if not bd or d < bd then bd = d best = coin end
-                end
+local function isCoinTouched(coin) return S.touchedCoins[coin] end
+local function markCoinAsTouched(coin)
+    S.touchedCoins[coin] = true
+    if S.octree then
+        local node = S.octree:FindFirstNode(coin)
+        if node then S.octree:RemoveNode(node) end
+    end
+end
+
+local function setupTouchTracking(coin)
+    local ti = coin:FindFirstChildWhichIsA("TouchTransmitter")
+    if ti then
+        local conn
+        conn = ti.AncestryChanged:Connect(function(_, parent)
+            if parent == nil then
+                markCoinAsTouched(coin)
+                if conn then conn:Disconnect() end
             end
-            if best and bd > 4 then
-                mr.CFrame = CFrame.new(best.Position + Vector3.new(0, 3, 0))
-                mr.AssemblyLinearVelocity = Vector3.zero
+        end)
+        S.posConns[coin] = conn
+    end
+end
+
+local function setupPositionTracking(coin, lastY)
+    local conn
+    conn = coin:GetPropertyChangedSignal("Position"):Connect(function()
+        local curY = coin.Position.Y
+        if lastY and lastY ~= curY then
+            markCoinAsTouched(coin)
+            if conn then conn:Disconnect() end
+            pcall(function() coin:Destroy() end)
+        end
+    end)
+    S.posConns[coin] = conn
+end
+
+local function populateOctree()
+    if not S.octree then return end
+    S.octree:ClearAllNodes()
+    if not S.coinContainer then return end
+    for _, d in ipairs(S.coinContainer:GetDescendants()) do
+        if d:IsA("TouchTransmitter") then
+            local parentCoin = d.Parent
+            if not isCoinTouched(parentCoin) then
+                S.octree:CreateNode(parentCoin.Position, parentCoin)
+                setupTouchTracking(parentCoin)
             end
-            return
+            setupPositionTracking(parentCoin, parentCoin.Position.Y)
         end
     end
+end
+
+local function moveToPositionSlowly(targetPos, duration)
+    local c = char() if not c then return end
+    local startPos = c.PrimaryPart and c.PrimaryPart.Position
+    if not startPos then return end
+    local startTime = tick()
+    while true do
+        local elapsed = tick() - startTime
+        local alpha = math.min(elapsed / math.max(duration, 0.01), 1)
+        c:PivotTo(CFrame.new(startPos:Lerp(targetPos, alpha)))
+        if alpha >= 1 then task.wait(0.15) break end
+        task.wait()
+    end
+end
+
+local function stopFarm()
+    S.farmRunning = false
+    if S.farmThread then
+        pcall(function() task.cancel(S.farmThread) end)
+        S.farmThread = nil
+    end
+    for _, conn in pairs(S.posConns) do pcall(function() conn:Disconnect() end) end
+    table.clear(S.posConns)
+    table.clear(S.touchedCoins)
+    if S.octree then pcall(function() S.octree:ClearAllNodes() end) end
+end
+
+local function startFarm()
+    if S.farmRunning then return end
+    local map
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v.Name == "Spawns" and v.Parent.Name ~= "Lobby" then map = v.Parent break end
+    end
+    if not map then log("Farm: map not found") return end
+    S.coinContainer = map:FindFirstChild("CoinContainer")
+    if not S.coinContainer then log("Farm: CoinContainer missing") return end
+    if not S.octree then log("Farm: Octree not loaded") return end
+    S.farmRunning = true
+    local waypoint = char() and char():GetPivot()
+    populateOctree()
+    S.farmThread = task.spawn(function()
+        while S.farmRunning do
+            local c = char()
+            if not c or not c.PrimaryPart then task.wait(0.5) continue end
+            if not S.octree then break end
+            local nearest = S.octree:GetNearest(c.PrimaryPart.Position, 200, 1)[1]
+            if nearest then
+                local coin = nearest.Object
+                if coin and not isCoinTouched(coin) then
+                    local dist = (c.PrimaryPart.Position - coin.Position).Magnitude
+                    moveToPositionSlowly(coin.Position, dist / 35)
+                    markCoinAsTouched(coin)
+                    task.wait(0.2)
+                else
+                    task.wait(0.5)
+                end
+            else
+                task.wait(1)
+            end
+        end
+        if waypoint and char() then pcall(function() char():PivotTo(waypoint) end) end
+    end)
 end
 
 local function boxOpen()
@@ -769,9 +770,6 @@ local function boxOpen()
     pcall(function() open:InvokeServer(S.boxType, "MysteryBox", "SnowTokens2026") end)
 end
 
--- =========================================================================
--- MOVEMENT (unchanged from v2)
--- =========================================================================
 local function destroyFly()
     if S.flyVel then pcall(function() S.flyVel:Destroy() end) S.flyVel = nil end
     if S.flyGyro then pcall(function() S.flyGyro:Destroy() end) S.flyGyro = nil end
@@ -936,9 +934,6 @@ local function toggleBhop(on)
     else setLoop("bhop", false) S.bhopSpd = 0 end
 end
 
--- =========================================================================
--- ANTI-AIM
--- =========================================================================
 local function aaStep()
     if not S.aaOn then return end
     local c = char() local r = hrp() local h = hum()
@@ -971,9 +966,6 @@ local function aaStep()
     pcall(function() h:Move(Vector3.new(math.cos(a), 0, math.sin(a)), false) end)
 end
 
--- =========================================================================
--- MISC
--- =========================================================================
 local function toggleAntiFling(on)
     S.antiFling = on
     if on then
@@ -1025,36 +1017,25 @@ local function toggleGod(on)
     else setLoop("god", false) end
 end
 
--- =========================================================================
--- WINDOW / TABS
--- =========================================================================
 local Window = Airflow:CreateWindow({
     Name = "APEX MM2",
     LoadingSubtitle = LP.Name,
+    ToggleKey = Enum.KeyCode.RightShift,
     Icon = "knife",
-    ToggleUIKeybind = "RightShift",
-    ConfigurationSaving = { Enabled = false },
-    Home = {
-        Tier = "Free",
-        Stats = { "Players", "FPS", "Ping" },
-        SupportedExecutors = { "Delta", "Potassium", "Codex" },
-    },
+    Size = UDim2.fromOffset(860, 640),
 })
 
-local SheriffTab = Window:CreateTab({ Name = "Sheriff", Icon = "shield", Desc = "Silent aim, FOV, auto shoot" })
-local MurderTab = Window:CreateTab({ Name = "Murderer", Icon = "sword", Desc = "Kill aura, knife" })
-local ESPTab = Window:CreateTab({ Name = "ESP", Icon = "eye", Desc = "Box, chams, arrow" })
-local FarmTab = Window:CreateTab({ Name = "Farm", Icon = "coins", Desc = "Coin, box" })
-local MoveTab = Window:CreateTab({ Name = "Move", Icon = "move", Desc = "Fly, noclip, invis" })
-local AATab = Window:CreateTab({ Name = "Anti-Aim", Icon = "shield", Desc = "Desync" })
-local MiscTab = Window:CreateTab({ Name = "Misc", Icon = "settings", Desc = "Protection, log" })
+local SheriffTab = Window:CreateTab({ Name = "Sheriff", Icon = "shield" })
+local MurderTab = Window:CreateTab({ Name = "Murderer", Icon = "sword" })
+local ESPTab = Window:CreateTab({ Name = "ESP", Icon = "eye" })
+local FarmTab = Window:CreateTab({ Name = "Farm", Icon = "coins" })
+local MoveTab = Window:CreateTab({ Name = "Move", Icon = "move" })
+local AATab = Window:CreateTab({ Name = "Anti-Aim", Icon = "shield" })
+local MiscTab = Window:CreateTab({ Name = "Misc", Icon = "settings" })
 
--- =========================================================================
--- SHERIFF TAB
--- =========================================================================
-local ABox = SheriffTab:AddLeftGroupbox({ Name = "Silent Aim", Icon = "crosshair" })
-local FovBox = SheriffTab:AddLeftGroupbox({ Name = "FOV Circle", Icon = "circle" })
-local SBox = SheriffTab:AddRightGroupbox({ Name = "Auto Shoot", Icon = "zap" })
+local ABox = SheriffTab:CreateGroupbox({ Name = "Silent Aim", Side = "Left" })
+local FovBox = SheriffTab:CreateGroupbox({ Name = "FOV Circle", Side = "Right" })
+local SBox = SheriffTab:CreateGroupbox({ Name = "Auto Shoot", Side = "Left" })
 
 ABox:CreateToggle({
     Name = "Silent Aim", Flag = "sa", CurrentValue = S.aim,
@@ -1066,12 +1047,11 @@ ABox:CreateToggle({
 ABox:CreateDropdown({
     Name = "Aim Part",
     Options = { "Head", "Torso", "HumanoidRootPart" },
-    CurrentOption = { "Head" },
-    Callback = function(v) S.aimPart = v[1] end,
+    Default = "Head",
+    Callback = function(v) S.aimPart = v end,
 })
 ABox:CreateSlider({
-    Name = "FOV (Aim Radius)", Range = { 50, 800 }, Increment = 10, Suffix = " px",
-    CurrentValue = S.aimFov,
+    Name = "FOV (Aim Radius)", Min = 50, Max = 800, Default = S.aimFov,
     Callback = function(v) S.aimFov = v end,
 })
 ABox:CreateToggle({
@@ -1083,7 +1063,6 @@ ABox:CreateToggle({
     Callback = function(v) S.aimPred = v end,
 })
 
--- FOV Renderer controls
 FovBox:CreateToggle({
     Name = "Show FOV Circle", Flag = "fc", CurrentValue = S.aimFovCircle,
     Callback = function(v)
@@ -1094,12 +1073,11 @@ FovBox:CreateToggle({
 FovBox:CreateDropdown({
     Name = "Style",
     Options = { "Glow", "Gradient", "Classic", "Dashed" },
-    CurrentOption = { "Glow" },
-    Callback = function(v) S.fovStyle = v[1] end,
+    Default = "Glow",
+    Callback = function(v) S.fovStyle = v end,
 })
 FovBox:CreateSlider({
-    Name = "Transparency", Range = { 0, 100 }, Increment = 1, Suffix = " %",
-    CurrentValue = S.fovTransparency,
+    Name = "Transparency", Min = 0, Max = 100, Default = S.fovTransparency,
     Callback = function(v) S.fovTransparency = v end,
 })
 FovBox:CreateToggle({
@@ -1107,8 +1085,7 @@ FovBox:CreateToggle({
     Callback = function(v) S.fovFill = v end,
 })
 FovBox:CreateSlider({
-    Name = "Fill Strength", Range = { 0, 100 }, Increment = 1, Suffix = " %",
-    CurrentValue = S.fovFillStrength,
+    Name = "Fill Strength", Min = 0, Max = 100, Default = S.fovFillStrength,
     Callback = function(v) S.fovFillStrength = v end,
 })
 FovBox:CreateToggle({
@@ -1142,23 +1119,9 @@ SBox:CreateToggle({
         else setLoop("autoShoot", false) end
     end,
 })
-SBox:CreateLabel({
-    Text = "Role", UpdateRate = 1,
-    Update = function() return "Role: " .. S.myRole end,
-})
-SBox:CreateLabel({
-    Text = "Murderer", UpdateRate = 1,
-    Update = function()
-        local m = getMurderer()
-        return "Murderer: " .. (m and m.Name or "None")
-    end,
-})
 
--- =========================================================================
--- MURDERER TAB
--- =========================================================================
-local KBox = MurderTab:AddLeftGroupbox({ Name = "Kill", Icon = "skull" })
-local NBox = MurderTab:AddRightGroupbox({ Name = "Knife", Icon = "sword" })
+local KBox = MurderTab:CreateGroupbox({ Name = "Kill", Side = "Left" })
+local NBox = MurderTab:CreateGroupbox({ Name = "Knife", Side = "Right" })
 
 KBox:CreateToggle({
     Name = "Kill Aura", Flag = "ka", CurrentValue = S.aura,
@@ -1184,8 +1147,7 @@ KBox:CreateToggle({
     end,
 })
 KBox:CreateSlider({
-    Name = "Aura Range", Range = { 5, 100 }, Increment = 1, Suffix = " st",
-    CurrentValue = S.auraR,
+    Name = "Aura Range", Min = 5, Max = 100, Default = S.auraR,
     Callback = function(v) S.auraR = v end,
 })
 KBox:CreateToggle({
@@ -1259,13 +1221,11 @@ NBox:CreateToggle({
     end,
 })
 NBox:CreateSlider({
-    Name = "Auto Range", Range = { 20, 200 }, Increment = 5, Suffix = " st",
-    CurrentValue = S.knifeRange,
+    Name = "Auto Range", Min = 20, Max = 200, Default = S.knifeRange,
     Callback = function(v) S.knifeRange = v end,
 })
 NBox:CreateSlider({
-    Name = "Max Distance", Range = { 30, 400 }, Increment = 10, Suffix = " st",
-    CurrentValue = S.knifeMax,
+    Name = "Max Distance", Min = 30, Max = 400, Default = S.knifeMax,
     Callback = function(v) S.knifeMax = v end,
 })
 NBox:CreateToggle({
@@ -1281,11 +1241,8 @@ NBox:CreateButton({
     end,
 })
 
--- =========================================================================
--- ESP TAB
--- =========================================================================
-local EBox = ESPTab:AddLeftGroupbox({ Name = "Player ESP", Icon = "eye" })
-local CBox = ESPTab:AddRightGroupbox({ Name = "Extras", Icon = "sparkles" })
+local EBox = ESPTab:CreateGroupbox({ Name = "Player ESP", Side = "Left" })
+local CBox = ESPTab:CreateGroupbox({ Name = "Extras", Side = "Right" })
 
 EBox:CreateToggle({
     Name = "ESP Box", Flag = "eb", CurrentValue = S.esp,
@@ -1310,19 +1267,15 @@ CBox:CreateToggle({
     Callback = function(v) S.arrow = v end,
 })
 
--- =========================================================================
--- FARM TAB
--- =========================================================================
-local FBox = FarmTab:AddLeftGroupbox({ Name = "Coin Farm", Icon = "coins" })
-local BoxBox = FarmTab:AddRightGroupbox({ Name = "Box Farm", Icon = "package" })
+local FBox = FarmTab:CreateGroupbox({ Name = "Coin Farm", Side = "Left" })
+local BoxBox = FarmTab:CreateGroupbox({ Name = "Box Farm", Side = "Right" })
 
 FBox:CreateToggle({
     Name = "Auto Coin Farm", Flag = "cf", CurrentValue = S.coin,
-    Callback = function(v) S.coin = v end,
-})
-FBox:CreateLabel({
-    Text = "Status", UpdateRate = 1,
-    Update = function() return S.coin and "Farming..." or "Idle" end,
+    Callback = function(v)
+        S.coin = v
+        if v then startFarm() else stopFarm() end
+    end,
 })
 
 BoxBox:CreateToggle({
@@ -1342,23 +1295,19 @@ BoxBox:CreateToggle({
 BoxBox:CreateDropdown({
     Name = "Box Type",
     Options = { "Christmas2026Box", "Halloween2026Box", "DefaultBox" },
-    CurrentOption = { "Christmas2026Box" },
-    Callback = function(v) S.boxType = v[1] end,
+    Default = "Christmas2026Box",
+    Callback = function(v) S.boxType = v end,
 })
 
--- =========================================================================
--- MOVE TAB
--- =========================================================================
-local MBox = MoveTab:AddLeftGroupbox({ Name = "Movement", Icon = "move" })
-local StBox = MoveTab:AddRightGroupbox({ Name = "Stealth", Icon = "ghost" })
+local MBox = MoveTab:CreateGroupbox({ Name = "Movement", Side = "Left" })
+local StBox = MoveTab:CreateGroupbox({ Name = "Stealth", Side = "Right" })
 
 MBox:CreateToggle({
     Name = "Fly", Flag = "fl", CurrentValue = S.fly,
     Callback = function(v) toggleFly(v) end,
 })
 MBox:CreateSlider({
-    Name = "Fly Speed", Range = { 50, 300 }, Increment = 10, Suffix = " st",
-    CurrentValue = S.flySpd,
+    Name = "Fly Speed", Min = 50, Max = 300, Default = S.flySpd,
     Callback = function(v) S.flySpd = v end,
 })
 MBox:CreateToggle({
@@ -1366,16 +1315,14 @@ MBox:CreateToggle({
     Callback = function(v) S.infJump = v end,
 })
 MBox:CreateSlider({
-    Name = "Speed", Range = { 16, 200 }, Increment = 1, Suffix = " st",
-    CurrentValue = S.speed,
+    Name = "Speed", Min = 16, Max = 200, Default = S.speed,
     Callback = function(v)
         S.speed = v
         local h = hum() if h then h.WalkSpeed = v end
     end,
 })
 MBox:CreateSlider({
-    Name = "Jump", Range = { 50, 500 }, Increment = 1, Suffix = " st",
-    CurrentValue = S.jump,
+    Name = "Jump", Min = 50, Max = 500, Default = S.jump,
     Callback = function(v)
         S.jump = v
         local h = hum()
@@ -1387,8 +1334,7 @@ MBox:CreateToggle({
     Callback = function(v) toggleBhop(v) end,
 })
 MBox:CreateSlider({
-    Name = "Bhop Power", Range = { 1, 10 }, Increment = 1,
-    CurrentValue = S.bhopPower,
+    Name = "Bhop Power", Min = 1, Max = 10, Default = S.bhopPower,
     Callback = function(v) S.bhopPower = v end,
 })
 
@@ -1408,17 +1354,14 @@ StBox:CreateToggle({
 StBox:CreateDropdown({
     Name = "Dance",
     Options = { "Helicopter", "Twirl", "Robot" },
-    CurrentOption = { "Helicopter" },
+    Default = "Helicopter",
     Callback = function(v)
-        S.spinMode = v[1]
+        S.spinMode = v
         if S.spin then toggleSpin(false) toggleSpin(true) end
     end,
 })
 
--- =========================================================================
--- ANTI-AIM TAB
--- =========================================================================
-local AABox = AATab:AddLeftGroupbox({ Name = "Desync", Icon = "shield" })
+local AABox = AATab:CreateGroupbox({ Name = "Desync", Side = "Left" })
 AABox:CreateToggle({
     Name = "Anti-Aim", Flag = "aa", CurrentValue = S.aaOn,
     Callback = function(v)
@@ -1440,24 +1383,16 @@ AABox:CreateToggle({
 AABox:CreateDropdown({
     Name = "Direction",
     Options = { "Random", "Spin", "Underground", "Sky" },
-    CurrentOption = { "Random" },
-    Callback = function(v) S.aaDir = v[1] end,
+    Default = "Random",
+    Callback = function(v) S.aaDir = v end,
 })
 AABox:CreateSlider({
-    Name = "Strength", Range = { 1, 10 }, Increment = 1,
-    CurrentValue = S.aaPower,
+    Name = "Strength", Min = 1, Max = 10, Default = S.aaPower,
     Callback = function(v) S.aaPower = v end,
 })
-AABox:CreateLabel({
-    Text = "Info", UpdateRate = 1,
-    Update = function() return S.aaOn and "Active" or "Off" end,
-})
 
--- =========================================================================
--- MISC TAB
--- =========================================================================
-local PBox = MiscTab:AddLeftGroupbox({ Name = "Protection", Icon = "shield" })
-local LBox = MiscTab:AddRightGroupbox({ Name = "Server", Icon = "globe" })
+local PBox = MiscTab:CreateGroupbox({ Name = "Protection", Side = "Left" })
+local LBox = MiscTab:CreateGroupbox({ Name = "Server", Side = "Right" })
 
 PBox:CreateToggle({
     Name = "Anti-Fling", Flag = "af", CurrentValue = S.antiFling,
@@ -1480,21 +1415,7 @@ LBox:CreateButton({
     Name = "Unload",
     Callback = function() if _G.ApexMM2_Cleanup then pcall(_G.ApexMM2_Cleanup) end end,
 })
-LBox:CreateLabel({
-    Text = "Log", UpdateRate = 1,
-    Update = function()
-        if #S.log == 0 then return "(no events)" end
-        local t = {}
-        for i = math.max(1, #S.log - 3), #S.log do table.insert(t, S.log[i]) end
-        local s = table.concat(t, "\n")
-        if #s > 250 then s = s:sub(1, 250) .. "..." end
-        return s
-    end,
-})
 
--- =========================================================================
--- LOOPS
--- =========================================================================
 setLoop("espL", true, RunService.Heartbeat, function()
     if os.clock() - (S.espT or 0) < 0.15 then return end
     S.espT = os.clock()
@@ -1502,18 +1423,10 @@ setLoop("espL", true, RunService.Heartbeat, function()
     pcall(arrowUpdate)
 end)
 
-setLoop("farmL", true, RunService.Heartbeat, function()
-    if not S.coin then return end
-    pcall(farmCoin)
-end)
-
 setLoop("roleDet", true, RunService.Heartbeat, function()
     if os.clock() - (S.roleT or 0) < 1 then return end
     S.roleT = os.clock()
-    if S.myRole == "?" then
-        local r = myRole()
-        if r ~= "Innocent" then S.myRole = r end
-    end
+    pcall(updateRoles)
 end)
 
 addConn(UIS.JumpRequest:Connect(function()
@@ -1540,16 +1453,34 @@ addConn(LP.CharacterAdded:Connect(function()
     end
 end))
 
-initRoles()
+addConn(Players.DescendantAdded:Connect(function(d)
+    if d:IsA("Tool") and (d.Name == "Gun" or d.Name == "Knife") then
+        task.delay(0.5, updateRoles)
+    end
+end))
+addConn(Players.DescendantRemoving:Connect(function(d)
+    if d:IsA("Tool") and (d.Name == "Gun" or d.Name == "Knife") then
+        task.delay(0.5, updateRoles)
+    end
+end))
+addConn(workspace.DescendantAdded:Connect(function(d)
+    if d:IsA("Tool") or d.Name == "GunDrop" then
+        task.delay(0.5, updateRoles)
+    end
+end))
+addConn(workspace.DescendantRemoving:Connect(function(d)
+    if d:IsA("Tool") or d.Name == "GunDrop" then
+        task.delay(0.5, updateRoles)
+    end
+end))
+
 task.spawn(function()
     task.wait(2)
+    updateRoles()
     local r = myRole()
-    if S.myRole == "?" and r ~= "Innocent" then S.myRole = r end
+    if r ~= "Innocent" then S.myRole = r end
 end)
 
--- =========================================================================
--- CLEANUP
--- =========================================================================
 _G.ApexMM2_Cleanup = function()
     S.aim = false S.autoShoot = false S.aimFovCircle = false
     stopFovRenderer()
@@ -1558,12 +1489,9 @@ _G.ApexMM2_Cleanup = function()
     S.esp = false S.chams = false S.arrow = false
     for p in pairs(S.espCache) do espRemove(p) end
     if S.arrowBB then pcall(function() S.arrowBB:Destroy() end) S.arrowBB = nil end
+    stopFarm()
     S.coin = false S.box = false
-    S.fly = false toggleFly(false)
-    toggleNoclip(false)
-    toggleInvis(false)
-    toggleBhop(false)
-    toggleSpin(false)
+    toggleFly(false) toggleNoclip(false) toggleInvis(false) toggleBhop(false) toggleSpin(false)
     if S.spinTrack then pcall(function() S.spinTrack:Stop(0.2) end) end
     S.antiFling = false S.antiCoin = false S.god = false
     setLoop("antiFling", false) setLoop("antiCoin", false) setLoop("god", false)
@@ -1573,9 +1501,9 @@ _G.ApexMM2_Cleanup = function()
     table.clear(S.conns) table.clear(S.loops)
     local h = hum()
     if h then pcall(function() h.WalkSpeed = 16 h.UseJumpPower = true h.JumpPower = 50 h.AutoRotate = true end) end
-    if Window and Window.Destroy then pcall(function() Window:Destroy() end) end
+    pcall(function() if Window and Window.Destroy then Window:Destroy() end end)
     _G.ApexMM2_Cleanup = nil
 end
 
-log("APEX MM2 v3 loaded (Airflow + Pulse FovRenderer)")
-Window:Notify({ Title = "APEX MM2 v3", Text = "Pulse FovRenderer integrated", Type = "Info" })
+log("APEX MM2 loaded")
+pcall(function() Airflow:Notify({ Title = "APEX MM2", Content = "Loaded - " .. LP.Name, Type = "success", Duration = 4 }) end)

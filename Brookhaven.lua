@@ -59,6 +59,13 @@ local S = {
     freecam = false, camSpd = 30,
     fly = false, flySpd = 80,
     carFly = false, carSpd = 80, carRoot = nil,
+    followCam = false,
+    followDist = 18,
+    followHeight = 5,
+    followAngle = 0,
+    followPitch = 0.35,
+    followSmooth = 0.15,
+    lastCamFocus = nil,
     target = nil,
     view = false, glue = false, headsit = false,
     esp = false, espCol = Color3.fromRGB(255, 80, 80),
@@ -69,8 +76,9 @@ local S = {
     antiRagdoll = false, antiFreeze = false, antiInvis = false, antiBring = false,
     antiCar = false, antiBug = false, antiKick = false, antiJump = false,
     antiKickHooked = false,
+    antiAfk = false,
     spam = false, spamTxt = "", spamD = 3,
-    shiftlock = false, antiAfk = false,
+    shiftlock = false,
     autoUnban = false, unbanConn = nil, lastUnbanTry = 0,
     origGravity = workspace.Gravity,
     origAmbient = Light.Ambient,
@@ -82,6 +90,7 @@ local S = {
     killMethod = "Smart TP Void",
     killTool = "Couch",
     killInProgress = false,
+    allowVoid = 0,
     zeroPos = CFrame.new(0, 0, 0),
     voidPos = CFrame.new(505, -75, 143),
     selectedHouse = "1",
@@ -89,6 +98,7 @@ local S = {
     winWidth = 860,
     winHeight = 640,
     uiScale = 1.0,
+    touchState = {},
 }
 
 local conns, loops = {}, {}
@@ -189,6 +199,23 @@ local function equipTool(name)
         return c2 and c2:FindFirstChild(name) ~= nil
     end
     return false
+end
+
+local function unequipAllTools()
+    local c = getChar()
+    if not c then return end
+    local hum = c:FindFirstChildOfClass("Humanoid")
+    if hum then
+        local ok = pcall(function() hum:UnequipTools() end)
+        if ok then return end
+    end
+    local bp = LP:FindFirstChild("Backpack")
+    if not bp then return end
+    for _, ch in ipairs(c:GetChildren()) do
+        if ch:IsA("Tool") then
+            pcall(function() ch.Parent = bp end)
+        end
+    end
 end
 
 local function findAnyKillTool()
@@ -385,6 +412,42 @@ local function logKill(msg)
     print("[APEX] " .. s)
 end
 
+local function destroyAllESP()
+    for p, hl in pairs(S.espCache) do
+        if hl and hl.Parent then pcall(function() hl:Destroy() end) end
+    end
+    table.clear(S.espCache)
+end
+
+local function espLoop()
+    if not S.esp then return end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP and p.Character then
+            local hl = S.espCache[p]
+            if not hl or not hl.Parent then
+                hl = Instance.new("Highlight")
+                hl.Name = "APEX_ESP"
+                hl.Parent = p.Character
+                S.espCache[p] = hl
+            end
+            pcall(function()
+                hl.Adornee = p.Character
+                hl.FillColor = S.espCol
+                hl.OutlineColor = Color3.new(1, 1, 1)
+                hl.FillTransparency = 0.45
+                hl.OutlineTransparency = 0
+                hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+            end)
+        end
+    end
+    for p, hl in pairs(S.espCache) do
+        if not p or not p.Parent or not p.Character or not p.Character.Parent then
+            if hl and hl.Parent then pcall(function() hl:Destroy() end) end
+            S.espCache[p] = nil
+        end
+    end
+end
+
 local function killGiveToTarget(target)
     if not target or not target.Character then logKill("G: invalid target") return false end
     local tHRP = target.Character:FindFirstChild("HumanoidRootPart")
@@ -458,6 +521,7 @@ local function _killSmartCore(target, interval)
         if not tHRP.Parent or tHum.Health <= 0 then
             restoreCollide()
             if lHRP and lHRP.Parent then pcall(function() lHRP.CFrame = safeCF end) end
+            unequipAllTools()
             logKill(string.format("K %s: %.0f->%.0f OK (died during TP)", target.Name, startHP, tHum.Health))
             return true
         end
@@ -493,11 +557,13 @@ local function _killSmartCore(target, interval)
     if lHRP and lHRP.Parent then pcall(function() lHRP.CFrame = safeCF end) end
 
     if not sitDetected then
+        unequipAllTools()
         logKill("K: target never sat -> Give fallback")
         return killGiveToTarget(target)
     end
 
     if not tHRP.Parent or tHum.Health <= 0 then
+        unequipAllTools()
         logKill(string.format("K %s: %.0f->%.0f OK", target.Name, startHP, tHum.Health))
         return true
     end
@@ -528,6 +594,8 @@ local function _killSmartCore(target, interval)
         task.wait(0.05)
     end
 
+    unequipAllTools()
+
     local deathEnd = tick() + 2.5
     while tick() < deathEnd do
         if not tHRP.Parent or tHum.Health <= 0 then
@@ -542,6 +610,10 @@ local function _killSmartCore(target, interval)
 end
 
 local function killSmart(target, interval)
+    if S.killInProgress then
+        logKill("K: already in progress")
+        return false
+    end
     S.killInProgress = true
     local ok, res = pcall(_killSmartCore, target, interval)
     S.killInProgress = false
@@ -553,6 +625,10 @@ local function killSmart(target, interval)
 end
 
 local function bringSmart(target)
+    if S.killInProgress then
+        logKill("BR: busy")
+        return false
+    end
     if not target or not target.Character then logKill("BR: invalid target") return false end
     local tChar = target.Character
     local tHRP = tChar:FindFirstChild("HumanoidRootPart")
@@ -609,6 +685,7 @@ local function bringSmart(target)
 
     if not sat then
         S.killInProgress = false
+        unequipAllTools()
         logKill("BR: target never sat")
         return false
     end
@@ -632,6 +709,7 @@ local function bringSmart(target)
     task.wait(0.1)
     pcall(function() tHRP.Anchored = false end)
 
+    unequipAllTools()
     S.killInProgress = false
     logKill("BR: " .. target.Name .. " brought")
     return true
@@ -787,11 +865,79 @@ local function syncCarFly()
     end)
 end
 
+local function followCamLoop(dt)
+    if not S.followCam then return end
+    local r, h = getHRP(), getHum()
+    if not r or not h then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    if cam.CameraType ~= Enum.CameraType.Scriptable then
+        cam.CameraType = Enum.CameraType.Scriptable
+    end
+
+    if not isTyping() then
+        if UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+            local md = UIS:GetMouseDelta()
+            S.followAngle = S.followAngle - md.X * 0.005
+            S.followPitch = math.clamp(S.followPitch - md.Y * 0.005, -0.5, 1.3)
+        end
+    end
+
+    local focus = r.Position + Vector3.new(0, 2, 0)
+    local pitch = S.followPitch
+    local angle = S.followAngle
+    local dist = S.followDist
+    local horiz = math.cos(pitch) * dist
+    local vert = math.sin(pitch) * dist
+    local camPos = focus + Vector3.new(
+        math.sin(angle) * horiz,
+        vert + S.followHeight,
+        math.cos(angle) * horiz
+    )
+    local targetCF = CFrame.lookAt(camPos, focus)
+
+    local lastFocus = S.lastCamFocus
+    S.lastCamFocus = focus
+    if lastFocus and (focus - lastFocus).Magnitude > 50 then
+        cam.CFrame = targetCF
+    else
+        local smooth = math.max(S.followSmooth, 0.02)
+        local alpha = 1 - math.exp(-dt / smooth)
+        cam.CFrame = cam.CFrame:Lerp(targetCF, math.clamp(alpha, 0, 1))
+    end
+end
+
+local function exitFollowCam()
+    setLoop("followcam", false)
+    local cam = workspace.CurrentCamera
+    if cam and cam.CameraType == Enum.CameraType.Scriptable then
+        cam.CameraType = Enum.CameraType.Custom
+        local h = getHum()
+        if h then cam.CameraSubject = h end
+    end
+    S.lastCamFocus = nil
+end
+
+local function enterFollowCam()
+    if S.freecam then
+        S.freecam = false
+        setLoop("freecam", false)
+    end
+    local r = getHRP()
+    if r then
+        local lv = r.CFrame.LookVector
+        S.followAngle = math.atan2(-lv.X, -lv.Z)
+        S.followPitch = 0.35
+    end
+    S.lastCamFocus = nil
+    setLoop("followcam", true, RunService.RenderStepped, followCamLoop)
+end
+
 pcall(function() if type(Airflow.PreloadIcons) == "function" then Airflow:PreloadIcons() end end)
 
 local Window = Airflow:CreateWindow({
     Name = "APEX HUB",
-    LoadingSubtitle = "v8.5 - " .. LP.Name,
+    LoadingSubtitle = "v9.0 - " .. LP.Name,
     ToggleKey = Enum.KeyCode.RightShift,
     Icon = "crown",
     Size = UDim2.fromOffset(S.winWidth, S.winHeight),
@@ -1053,11 +1199,15 @@ local okUI, errUI = pcall(function()
     })
     FlyBox:CreateToggle({
         Name = "Freecam",
-        Desc = "Detach camera",
+        Desc = "Manual free camera",
         Flag = "freecam",
         CurrentValue = S.freecam,
         Callback = function(v)
             S.freecam = v
+            if v and S.followCam then
+                S.followCam = false
+                exitFollowCam()
+            end
             local cam = workspace.CurrentCamera
             if not v then
                 setLoop("freecam", false)
@@ -1066,9 +1216,11 @@ local okUI, errUI = pcall(function()
                 return
             end
             if not cam then return end
+            if S.followCam then return end
             cam.CameraType = Enum.CameraType.Scriptable
             local cf = cam.CFrame
             setLoop("freecam", true, RunService.Heartbeat, function(dt)
+                if S.followCam then return end
                 if isTyping() then return end
                 local mv = Vector3.zero
                 if UIS:IsKeyDown(Enum.KeyCode.W) then mv = mv + cf.LookVector end
@@ -1090,11 +1242,52 @@ local okUI, errUI = pcall(function()
         Default = S.camSpd,
         Callback = function(v) S.camSpd = v end,
     })
+    FlyBox:CreateToggle({
+        Name = "Follow Camera",
+        Desc = "Auto orbit around you",
+        Flag = "followCam",
+        CurrentValue = S.followCam,
+        Callback = function(v)
+            S.followCam = v
+            if v then
+                enterFollowCam()
+            else
+                exitFollowCam()
+            end
+        end,
+    })
+    FlyBox:CreateSlider({
+        Name = "Follow Distance",
+        Desc = "Distance behind you",
+        Min = 6,
+        Max = 60,
+        Default = S.followDist,
+        Callback = function(v) S.followDist = v end,
+    })
+    FlyBox:CreateSlider({
+        Name = "Follow Height",
+        Desc = "Height above you",
+        Min = -5,
+        Max = 30,
+        Default = S.followHeight,
+        Callback = function(v) S.followHeight = v end,
+    })
+    FlyBox:CreateSlider({
+        Name = "Follow Smooth",
+        Desc = "Lower = snappier",
+        Min = 0.03,
+        Max = 0.8,
+        Default = S.followSmooth,
+        Callback = function(v) S.followSmooth = v end,
+    })
 
     local TPBox = TeleportTab:CreateGroupbox({ Name = "Locations", Side = "Left" })
     local function tpTo(x, y, z, name)
         local r = getHRP()
         if r then
+            if y < -40 then
+                S.allowVoid = os.clock() + 3
+            end
             r.CFrame = CFrame.new(x, y, z)
             notify({ Title = "TP", Content = name or "Done", Type = "success" })
         end
@@ -1141,18 +1334,32 @@ local okUI, errUI = pcall(function()
         Desc = "Return to saved spot",
         Callback = function()
             local r = getHRP()
-            if r and S.savedPos then r.CFrame = S.savedPos notify({ Title = "TP", Content = "Back", Type = "success" })
-            else notify({ Title = "TP", Content = "No saved", Type = "warning" }) end
+            if r and S.savedPos then
+                if S.savedPos.Position.Y < -40 then S.allowVoid = os.clock() + 3 end
+                r.CFrame = S.savedPos
+                notify({ Title = "TP", Content = "Back", Type = "success" })
+            else
+                notify({ Title = "TP", Content = "No saved", Type = "warning" })
+            end
         end,
     })
 
     local ESPBox = VisualsTab:CreateGroupbox({ Name = "ESP", Side = "Left" })
     ESPBox:CreateToggle({
         Name = "ESP Players",
-        Desc = "Highlight players",
+        Desc = "Highlight all players",
         Flag = "esp",
         CurrentValue = S.esp,
-        Callback = function(v) S.esp = v end,
+        Callback = function(v)
+            S.esp = v
+            if v then
+                setLoop("espLoop", true, RunService.Heartbeat, espLoop)
+                espLoop()
+            else
+                setLoop("espLoop", false)
+                destroyAllESP()
+            end
+        end,
     })
     ESPBox:CreateButton({ Name = "Color: Red", Desc = "ESP red", Callback = function() S.espCol = Color3.fromRGB(255, 80, 80) end })
     ESPBox:CreateButton({ Name = "Color: Green", Desc = "ESP green", Callback = function() S.espCol = Color3.fromRGB(80, 255, 80) end })
@@ -1305,6 +1512,10 @@ local okUI, errUI = pcall(function()
         Callback = function(v)
             S.view = v
             if v then
+                if S.followCam then
+                    S.followCam = false
+                    exitFollowCam()
+                end
                 setLoop("view", true, RunService.Heartbeat, function()
                     local cam = workspace.CurrentCamera
                     local t = S.target
@@ -1418,6 +1629,10 @@ local okUI, errUI = pcall(function()
         Callback = function(v) S.couchOffset = v end,
     })
     KillBox:CreateButton({ Name = "Kill Target", Desc = "Smart kill with safety", Callback = function()
+        if S.killInProgress then
+            notify({ Title = "Kill", Content = "Already killing", Type = "warning" })
+            return
+        end
         local t = S.target
         if not t then
             notify({ Title = "Kill", Content = "Select target first", Type = "warning" })
@@ -1435,7 +1650,11 @@ local okUI, errUI = pcall(function()
             notify({ Title = "Kill", Content = ok and ("Killed " .. t.Name) or ("Failed: " .. tostring(S.lastLog)), Type = ok and "success" or "error" })
         end)
     end })
-    KillBox:CreateButton({ Name = "Kill All", Desc = "Kill everyone (safe, sequential)", Callback = function()
+    KillBox:CreateButton({ Name = "Kill All", Desc = "Kill everyone alive", Callback = function()
+        if S.killInProgress then
+            notify({ Title = "Kill All", Content = "Already killing", Type = "warning" })
+            return
+        end
         task.spawn(function()
             local fast = S.killMethod == "Smart TP Void (Fast)"
             local interval = fast and 0.01 or 0.03
@@ -1443,31 +1662,42 @@ local okUI, errUI = pcall(function()
             local k = 0
             for _, p in ipairs(Players:GetPlayers()) do
                 if p ~= LP and p.Character then
-                    local h = getHum()
-                    if not h or h.Health <= 0 then
-                        logKill("Kill All: local dead, stopping")
-                        break
+                    local tHum = p.Character:FindFirstChildOfClass("Humanoid")
+                    if tHum and tHum.Health > 0 then
+                        local lHum = getHum()
+                        if not lHum or lHum.Health <= 0 then
+                            logKill("Kill All: local dead, stopping")
+                            break
+                        end
+                        n = n + 1
+                        local ok = false
+                        if S.killMethod == "Give Tool to Target" then
+                            ok = killGiveToTarget(p)
+                        else
+                            ok = killSmart(p, interval)
+                        end
+                        if ok then k = k + 1 end
+                        task.wait(0.6)
                     end
-                    n = n + 1
-                    local ok = false
-                    if S.killMethod == "Give Tool to Target" then
-                        ok = killGiveToTarget(p)
-                    else
-                        ok = killSmart(p, interval)
-                    end
-                    if ok then k = k + 1 end
-                    task.wait(0.6)
                 end
             end
             if n > 0 then notify({ Title = "Kill All", Content = k .. "/" .. n .. " killed", Type = "warning" }) end
         end)
     end })
     KillBox:CreateButton({ Name = "Void Target", Desc = "Void selected target", Callback = function()
+        if S.killInProgress then
+            notify({ Title = "Void", Content = "Already killing", Type = "warning" })
+            return
+        end
         local t = S.target
         if not t then return end
         task.spawn(function() killSmart(t, 0.03) end)
     end })
     KillBox:CreateButton({ Name = "Bring Target", Desc = "Smart bring to you", Callback = function()
+        if S.killInProgress then
+            notify({ Title = "Bring", Content = "Already killing", Type = "warning" })
+            return
+        end
         local t = S.target
         if not t then return end
         task.spawn(function()
@@ -1657,7 +1887,7 @@ local okUI, errUI = pcall(function()
             if not r then return end
             local h = getHum()
             local now = os.clock()
-            if S.antiVoid and r.Position.Y < -60 and not S.killInProgress then
+            if S.antiVoid and r.Position.Y < -60 and not S.killInProgress and now > (S.allowVoid or 0) then
                 r.CFrame = CFrame.new(0, 65, 0)
                 r.AssemblyLinearVelocity = Vector3.zero
             end
@@ -1798,6 +2028,13 @@ local okUI, errUI = pcall(function()
             end
             syncProtect()
         end,
+    })
+    ProtCore:CreateToggle({
+        Name = "Anti-AFK",
+        Desc = "Prevent AFK kick",
+        Flag = "antiAfk",
+        CurrentValue = S.antiAfk,
+        Callback = function(v) S.antiAfk = v end,
     })
     ProtAdv:CreateToggle({
         Name = "Anti-Car",
@@ -2028,6 +2265,30 @@ addConn(UIS.JumpRequest:Connect(function()
         if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end
     end
 end))
+
+addConn(UIS.TouchStarted:Connect(function(t, gpe)
+    if not S.followCam then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local vp = cam.ViewportSize
+    if t.Position.X < vp.X * 0.4 and t.Position.Y > vp.Y * 0.5 then return end
+    S.touchState[t] = { lastPos = t.Position }
+end))
+
+addConn(UIS.TouchMoved:Connect(function(t, gpe)
+    if not S.followCam then return end
+    local st = S.touchState[t]
+    if not st then return end
+    local delta = t.Position - st.lastPos
+    st.lastPos = t.Position
+    S.followAngle = S.followAngle - delta.X * 0.008
+    S.followPitch = math.clamp(S.followPitch - delta.Y * 0.008, -0.5, 1.3)
+end))
+
+addConn(UIS.TouchEnded:Connect(function(t, gpe)
+    S.touchState[t] = nil
+end))
+
 addConn(LP.Idled:Connect(function()
     if S.antiAfk then
         pcall(function()
@@ -2036,6 +2297,20 @@ addConn(LP.Idled:Connect(function()
         end)
     end
 end))
+
+addConn(Players.PlayerAdded:Connect(function(pl)
+    if pl == LP then return end
+    task.delay(0.5, function()
+        local opts = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP then table.insert(opts, p.Name) end
+        end
+        if #opts == 0 then opts = {"(none)"} end
+        if targetDropdown and targetDropdown.SetOptions then pcall(function() targetDropdown:SetOptions(opts) end) end
+        if killTargetDropdown and killTargetDropdown.SetOptions then pcall(function() killTargetDropdown:SetOptions(opts) end) end
+    end)
+end))
+
 addConn(Players.PlayerRemoving:Connect(function(pl)
     if S.target == pl then
         S.target = nil
@@ -2048,8 +2323,9 @@ addConn(Players.PlayerRemoving:Connect(function(pl)
         end
     end
     if S.espCache[pl] then
-        local b = S.espCache[pl]
-        if b then pcall(function() b:Destroy() end) S.espCache[pl] = nil end
+        local hl = S.espCache[pl]
+        if hl and hl.Parent then pcall(function() hl:Destroy() end) end
+        S.espCache[pl] = nil
     end
     task.delay(0.5, function()
         local opts = {}
@@ -2061,6 +2337,7 @@ addConn(Players.PlayerRemoving:Connect(function(pl)
         if killTargetDropdown and killTargetDropdown.SetOptions then pcall(function() killTargetDropdown:SetOptions(opts) end) end
     end)
 end))
+
 addConn(LP.CharacterAdded:Connect(function()
     task.wait(0.5)
     if S.noclip then
@@ -2088,6 +2365,10 @@ addConn(LP.CharacterAdded:Connect(function()
         end
     end
     if S.fly then syncPlayerFly() end
+    if S.esp then
+        task.wait(0.3)
+        espLoop()
+    end
 end))
 
 _G.ApexBH_Cleanup = function()
@@ -2095,6 +2376,7 @@ _G.ApexBH_Cleanup = function()
     S.carFly = false
     S.fly = false
     S.freecam = false
+    S.followCam = false
     S.esp = false
     S.glue = false
     S.headsit = false
@@ -2115,12 +2397,22 @@ _G.ApexBH_Cleanup = function()
     S.antiBug = false
     S.antiKick = false
     S.antiJump = false
+    S.antiAfk = false
     S.autoUnban = false
     S.killInProgress = false
     S.noclip = false
     if S.noclipConn then pcall(function() S.noclipConn:Disconnect() end) S.noclipConn = nil end
     if S.unbanConn then pcall(function() S.unbanConn:Disconnect() end) S.unbanConn = nil end
     cleanupFly()
+    pcall(function()
+        local cam = workspace.CurrentCamera
+        if cam and cam.CameraType == Enum.CameraType.Scriptable then
+            cam.CameraType = Enum.CameraType.Custom
+            local h = getHum()
+            if h then cam.CameraSubject = h end
+        end
+    end)
+    destroyAllESP()
     if S.carRoot then
         local bv = S.carRoot:FindFirstChild("APEX_CarVel")
         if bv then pcall(function() bv:Destroy() end) end
@@ -2142,11 +2434,6 @@ _G.ApexBH_Cleanup = function()
         Light.OutdoorAmbient = S.origOutdoor
         Light.Brightness = S.origBrightness
     end)
-    for p in pairs(S.espCache) do
-        local b = S.espCache[p]
-        if b then pcall(function() b:Destroy() end) end
-    end
-    table.clear(S.espCache)
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     for _, c in pairs(loops) do pcall(function() c:Disconnect() end) end
     table.clear(conns)
@@ -2169,7 +2456,7 @@ end
 
 notify({
     Title = "APEX HUB",
-    Content = "v8.5 Loaded - " .. LP.Name,
+    Content = "v9.0 Loaded - " .. LP.Name,
     Duration = 4,
     Type = "success",
 })

@@ -1,5 +1,4 @@
 if _G.ApexBH_Cleanup then pcall(_G.ApexBH_Cleanup) end
-
 pcall(function() workspace.FallenPartsDestroyHeight = -math.huge end)
 pcall(function() game:GetService("Players").LocalPlayer.DevEnableMouseLock = true end)
 
@@ -11,10 +10,7 @@ do
     }
     for _, u in ipairs(urls) do
         local ok, lib = pcall(function() return loadstring(game:HttpGet(u))() end)
-        if ok and type(lib) == "table" and type(lib.CreateWindow) == "function" then
-            Airflow = lib
-            break
-        end
+        if ok and type(lib) == "table" and type(lib.CreateWindow) == "function" then Airflow = lib break end
     end
     if not Airflow then error("Airflow load failed") end
 end
@@ -27,16 +23,13 @@ local VU = game:GetService("VirtualUser")
 local TS = game:GetService("TeleportService")
 local RS = game:GetService("ReplicatedStorage")
 local LP = Players.LocalPlayer
-
 local Drawing = Drawing
 local HAS_DRAWING = type(Drawing) == "table" and type(Drawing.new) == "function"
 
 local VOID_SEAT = CFrame.new(9999, -450, 9999)
-local VOID_DEEP = CFrame.new(0, -15000, 0)
-local VOID_SIT = CFrame.new(145.51, -350.09, 21.58)
 local VOID_BUS = Vector3.new(145.51, -374.09, 21.58)
 
-local KillTools = {"Couch", "Bus", "Ball", "Chair", "Bench", "Stretcher"}
+local KillTools = {"Couch", "Bomb", "Bus", "Ball", "Chair", "Bench", "Stretcher"}
 local VEHICLES = {"RV","FordGT","FoodTruck","CopSUV","Van","FireTruck","Ambulance","Bus","CopUnderCoverSUV","QuadStock","Challenger","Jeep","CopChallenger","Cadillac","GolfCart","NPHarleyDavison","Horse","ScooterVehicle","SmartCar"}
 local SELF_TOOLS = {"Couch","Bus","Ball","Bomb","BankKeyCard","Iphone","Camcorder","BabyBoy","BabyGirl","Wagon","Sign","Syringe","Ear","Trophy","Taser","SWATShield","Cuffs","Glock","Shotgun","Assault","Sniper","DuffleBagMoney","Money","CreditCardBoy","CreditCardGirl","Umbrella","Roses","Present","SoccerBall","Apple","Chips","Bloxaide","Milk"}
 local ASSET_TOOLS = {
@@ -98,7 +91,7 @@ local S = {
     lagServer=false, loopJumpAll=false, loopFlingAll=false,
     origAmbient=Light.Ambient, origOutdoor=Light.OutdoorAmbient, origBrightness=Light.Brightness,
     espCache={}, lastSafePos=nil, lastSafeTime=nil,
-    killLog={}, lastLog="", killMethod="Couch Sweep Void", killTool="Couch",
+    killLog={}, lastLog="", killMethod="Couch Sweep Void", killTool="Bomb",
     killInProgress=false, allowVoid=0,
     selectedHouse="1", selectedTag="Admin 1", selectedAsset="Money", selectedTool="Couch",
     winW=860, winH=640, uiScale=1.0, touchState={},
@@ -215,7 +208,6 @@ end
 local function getCarMusicR() return findRAny({"1Player1sCa1r","PlayersCar"}) end
 local function getJobR() return findRAny({"1Jo1b","Jobs"}) end
 local function getTrigR() return findRAny({"1Playe1rTrigge1rEven1t","PlayerTriggerEvent","1PlayerTriggerEvent"}) end
-local function getGunSoundR() return RS:FindFirstChild("GunSounds") or findRemote("GunSounds") end
 local function getBodyColR() return findRemote("ChangeBodyColor") end
 local function getBodyInvR() return findRemote("ChangeCharacterBody") end
 local function getHairR() return findRemote("1Max1y") end
@@ -291,13 +283,6 @@ local function clearTools()
     end
     return true, n
 end
-local function wearItem(id)
-    local r = getAvatarR()
-    if not r then return false, "Avatar missing" end
-    local ok, err = pcall(function() r:FireServer("wear", id) end)
-    if not ok then return false, tostring(err) end
-    return true
-end
 local function setCharChange(parts, name)
     local r = getAvatarOrigR()
     if not r then return false end
@@ -355,11 +340,6 @@ local function giveJob(a, b, c)
     if not r then return false end
     return pcall(function() r:FireServer("GiveJobUIMenu", tostring(a), tostring(b), c ~= false) end)
 end
-local function giveHousePerm(hn)
-    local r = getTrigR()
-    if not r then return false end
-    return pcall(function() r:FireServer("GivePermissionLoopToServer", LP, hn) end)
-end
 local function jumpPlayer(pl)
     local r = getTrigR()
     if not r then return false end
@@ -394,11 +374,6 @@ local function setBodyInvis()
     local r = getBodyInvR()
     if not r then return false end
     return pcall(function() r:InvokeServer({{102344834840946, 70400527171038, 0, 0, 0, 0}}) end)
-end
-local function wearSpecific(id)
-    local r = findRemote("Wear")
-    if not r then return false end
-    return pcall(function() r:InvokeServer(id) end)
 end
 local function setHairColor(col)
     local r = getHairR()
@@ -506,59 +481,160 @@ local function killCouchSweep(target, fast)
     return false
 end
 
-local function killBusSweep(target)
+local function killSeatSweep(target, toolName)
     if S.killInProgress then return false end
     if not target or not target.Character then return false end
-    local tHum = target.Character:FindFirstChildOfClass("Humanoid")
-    local tRoot = target.Character:FindFirstChild("HumanoidRootPart")
+    local tChar = target.Character
+    local tHum = tChar:FindFirstChildOfClass("Humanoid")
+    local tRoot = tChar:FindFirstChild("HumanoidRootPart")
     if not tHum or not tRoot or tHum.Health <= 0 then return false end
     local lc, lRoot = getChar(), getHRP()
     if not lc or not lRoot then return false end
     local original = lRoot.CFrame
     S.killInProgress = true
-    local function getBus()
+    clearTools()
+    task.wait(0.2)
+    local toolR = getToolR()
+    if not toolR then S.killInProgress=false return false end
+    pcall(function() toolR:InvokeServer("PickingTools", toolName) end)
+    local bp = LP:FindFirstChild("Backpack")
+    local tool = bp and bp:WaitForChild(toolName, 2)
+    if not tool then S.killInProgress=false return false end
+    local seat, seat2
+    for _, d in ipairs(tool:GetDescendants()) do
+        if d:IsA("Seat") then
+            if not seat then seat = d else seat2 = d break end
+        end
+    end
+    local handle = tool:FindFirstChild("Handle")
+    if not seat or not handle then logKill("SS: no seat in "..toolName) S.killInProgress=false return false end
+    tool.Name = "Chaos.Seat"
+    seat.Disabled = true
+    if seat2 then seat2.Disabled = true end
+    handle.Name = "Handle "
+    tool.Parent = lc
+    task.wait(0.1)
+    local bv = Instance.new("BodyVelocity")
+    bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+    bv.P = 1250
+    bv.Velocity = Vector3.zero
+    bv.Parent = seat
+    local success, deathEnd = false, tick() + 12
+    repeat
+        for _ = 1, 35 do
+            if not tRoot or not tRoot.Parent or tHum.Health <= 0 or tick() > deathEnd then break end
+            if tHum.Health <= 0 then success=true break end
+            local pos = tRoot.Position + ((tRoot.AssemblyLinearVelocity or tRoot.Velocity) / 2)
+            pcall(function() seat.CFrame = CFrame.new(pos) * CFrame.new(-2, 2, 0) end)
+            task.wait()
+        end
+        if success or tick() > deathEnd or tHum.Sit then break end
+        pcall(function() bv:Destroy() end)
+        pcall(function() tool.Parent = bp end)
+        task.wait()
+        local hh = tool:FindFirstChild("Handle ")
+        if hh then pcall(function() hh.Name = "Handle" end) end
+        task.wait(0.2)
+        pcall(function() tool.Parent = lc end)
+        task.wait()
+        pcall(function() tool.Parent = bp end)
+        local h2 = tool:FindFirstChild("Handle")
+        if h2 then pcall(function() h2.Name = "Handle " end) end
+        task.wait(0.2)
+        pcall(function() tool.Parent = lc end)
+        bv = Instance.new("BodyVelocity")
+        bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+        bv.P = 1250
+        bv.Velocity = Vector3.zero
+        bv.Parent = seat
+    until tHum.Sit or success or tick() > deathEnd
+    if not tHum.Sit and not success then
+        pcall(function() bv:Destroy() end)
+        pcall(function() tool.Parent = bp end)
+        pcall(function() lRoot.CFrame = original end)
+        S.killInProgress = false
+        logKill("SS: never sat")
+        return false
+    end
+    if not success then
+        pcall(function() bv:Destroy() end)
+        pcall(function() tool.Parent = bp end)
+        pcall(function() seat.CFrame = VOID_SEAT end)
+        if seat2 then pcall(function() seat2.CFrame = VOID_SEAT end) end
+        pcall(function() tool.Parent = lc end)
+        task.wait(0.1)
+        pcall(function() tool.Parent = bp end)
+        task.wait(2)
+    end
+    local dead = not tHum or tHum.Health <= 0
+    pcall(function() if bv and bv.Parent then bv:Destroy() end end)
+    pcall(function() lRoot.CFrame = original end)
+    task.wait(0.3)
+    S.killInProgress = false
+    if dead then logKill("SS: killed "..target.Name) return true end
+    logKill("SS: survived")
+    return false
+end
+
+local function killVehicleVoid(target, vehicleName, tag)
+    if S.killInProgress then return false end
+    if not target or not target.Character then return false end
+    local tHum = target.Character:FindFirstChildOfClass("Humanoid")
+    local tRoot = target.Character:FindFirstChild("HumanoidRootPart")
+    if not tHum or not tRoot or tHum.Health <= 0 then return false end
+    local lc, lRoot, lHum = getChar(), getHRP(), getHum()
+    if not lc or not lRoot or not lHum then return false end
+    local original = lRoot.CFrame
+    S.killInProgress = true
+    local function getVeh()
         local v = workspace:FindFirstChild("Vehicles")
         return v and v:FindFirstChild(LP.Name.."Car")
     end
-    local bus = getBus()
-    if not bus then
+    local veh = getVeh()
+    if not veh then
         lRoot.CFrame = CFrame.new(1118.81, 75.998, -1138.61)
         task.wait(0.5)
-        spawnVehicle("SchoolBus")
+        spawnVehicle(vehicleName)
         task.wait(1)
-        bus = getBus()
+        veh = getVeh()
     end
-    if bus then
-        local body = bus:FindFirstChild("Body")
+    if veh then
+        local body = veh:FindFirstChild("Body")
         local seat = body and body:FindFirstChild("VehicleSeat")
-        if seat and not lc.Humanoid.Sit then
+        if seat and not lHum.Sit then
             local endt = tick()+3
-            repeat lRoot.CFrame = seat.CFrame * CFrame.new(0,2,0) task.wait() until lc.Humanoid.Sit or not bus.Parent or tick()>endt
+            repeat lRoot.CFrame = seat.CFrame * CFrame.new(0,2,0) task.wait() until lHum.Sit or not veh.Parent or tick()>endt
         end
     end
-    if not bus then S.killInProgress=false return false end
+    if not veh then S.killInProgress=false return false end
+    local pp = veh.PrimaryPart or veh:FindFirstChild("Body")
+    local body = veh:FindFirstChild("Body")
+    local seat = body and body:FindFirstChild("VehicleSeat")
+    if not pp or not seat then S.killInProgress=false deleteVehicles() return false end
+    local offset = pp.CFrame:ToObjectSpace(seat.CFrame)
     local endTime = tick() + 10
     while tick() < endTime do
         if tHum.Sit then
-            pcall(function() bus:SetPrimaryPartCFrame(CFrame.new(VOID_BUS)) end)
+            pcall(function() veh:SetPrimaryPartCFrame(CFrame.new(VOID_BUS)) end)
             task.wait(0.2)
-            pcall(function() lc.Humanoid:ChangeState(Enum.HumanoidStateType.Jumping) end)
+            pcall(function() lHum:ChangeState(Enum.HumanoidStateType.Jumping) end)
             task.wait(0.4)
-            pcall(function() lc.Humanoid:ChangeState(Enum.HumanoidStateType.Jumping) end)
+            pcall(function() lHum:ChangeState(Enum.HumanoidStateType.Jumping) end)
             task.wait(0.5)
             pcall(function() lRoot.CFrame = original end)
             pcall(function() deleteVehicles() end)
             break
         else
-            local time = tick()*35
-            local lo, fo = math.sin(time)*4, math.cos(time)*20
-            pcall(function() bus:SetPrimaryPartCFrame(tRoot.CFrame * CFrame.new(lo,0,fo)) end)
+            local targetSeatCF = CFrame.new(tRoot.Position + Vector3.new(0, 1.5, 0))
+            local newPPCF = targetSeatCF * offset:Inverse()
+            pcall(function() veh:SetPrimaryPartCFrame(newPPCF) end)
         end
         task.wait()
     end
+    pcall(function() deleteVehicles() end)
     S.killInProgress = false
-    if not tRoot.Parent or tHum.Health <= 0 then logKill("BS: killed "..target.Name) return true end
-    logKill("BS: survived")
+    if not tRoot.Parent or tHum.Health <= 0 then logKill((tag or "VK")..": killed "..target.Name) return true end
+    logKill((tag or "VK")..": survived")
     return false
 end
 
@@ -569,7 +645,9 @@ local function killGive(target)
     if not tRoot or not tHum or tHum.Health <= 0 then return tHum and tHum.Health <= 0 end
     local trig = getTrigR()
     if not trig then return false end
-    pcall(function() trig:FireServer("ToolGiveToServer", target, S.killTool or "Couch") end)
+    local tool = S.killTool or "Bomb"
+    if tool == "Couch" then tool = "Bomb" end
+    pcall(function() trig:FireServer("ToolGiveToServer", target, tool) end)
     task.wait(0.4)
     local endt = tick()+7
     local cd
@@ -577,13 +655,70 @@ local function killGive(target)
         for _, d in ipairs(target.Character:GetDescendants()) do if d:IsA("ClickDetector") then cd=d break end end
         task.wait(0.1)
     end
-    if not cd then return false end
+    if not cd then
+        pcall(function() trig:FireServer("ToolGiveToServer", target, "Bomb") end)
+        task.wait(0.4)
+        while tick()<endt and not cd do
+            for _, d in ipairs(target.Character:GetDescendants()) do if d:IsA("ClickDetector") then cd=d break end end
+            task.wait(0.1)
+        end
+    end
+    if not cd then logKill("G: no clickdetector") return false end
     while tick()<endt do
-        if not tRoot.Parent or tHum.Health<=0 then logKill("G: killed") return true end
+        if not tRoot.Parent or tHum.Health<=0 then logKill("G: killed "..target.Name) return true end
         pcall(function() fireclickdetector(cd,1,1,tRoot.Position) end)
         task.wait(0.12)
     end
+    logKill("G: survived")
     return false
+end
+
+local function flingDown(target)
+    if not target or not target.Character or target == LP then return false end
+    local tRoot = target.Character:FindFirstChild("HumanoidRootPart")
+    local tHum = target.Character:FindFirstChildOfClass("Humanoid")
+    local lc, lRoot, lHum = getChar(), getHRP(), getHum()
+    if not tRoot or not tHum or not lRoot or not lHum then return false end
+    local original = lRoot.CFrame
+    S.flingActive = true
+    clearTools()
+    task.wait(0.2)
+    giveTool("Couch")
+    task.wait(0.25)
+    equipTool("Couch")
+    task.wait(0.1)
+    pcall(function() game:GetService("VirtualInputManager"):SendKeyEvent(true, Enum.KeyCode.F, false, game) end)
+    task.wait(0.2)
+    local bv = Instance.new("BodyVelocity")
+    bv.Name = "FlingForce"
+    bv.Velocity = Vector3.new(0,-9e8,0)
+    bv.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+    bv.Parent = lRoot
+    lHum:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+    lHum.PlatformStand = false
+    workspace.CurrentCamera.CameraSubject = target.Character:FindFirstChild("Head") or tRoot or lHum
+    task.spawn(function()
+        local angle = 0
+        while S.flingActive and target.Character and tRoot.Parent do
+            local h2 = target.Character:FindFirstChildOfClass("Humanoid")
+            if not h2 or h2.Sit then break end
+            angle += 50
+            local pos = tRoot.Position + ((tRoot.AssemblyLinearVelocity or tRoot.Velocity)/1.5)
+            pcall(function() lRoot.CFrame = CFrame.new(pos) * CFrame.Angles(math.rad(angle),0,0) end)
+            pcall(function() lRoot.Velocity = Vector3.new(0,-9e8,0) lRoot.RotVelocity = Vector3.new(9e8,9e8,9e8) end)
+            task.wait()
+        end
+        S.flingActive = false
+        pcall(function() bv:Destroy() end)
+        lHum:SetStateEnabled(Enum.HumanoidStateType.Seated, true)
+        lHum.PlatformStand = false
+        pcall(function() lRoot.CFrame = original end)
+        workspace.CurrentCamera.CameraSubject = lHum
+        for _, p in ipairs(lc:GetDescendants()) do
+            if p:IsA("BasePart") then pcall(function() p.Velocity = Vector3.zero p.RotVelocity = Vector3.zero end) end
+        end
+    end)
+    return true
 end
 
 local function bringCouchSweep(target)
@@ -675,9 +810,100 @@ local function bringCouchSweep(target)
     return true
 end
 
+local function houseBanKill(selectedName)
+    local target = selectedName and Players:FindFirstChild(selectedName)
+    if not target or not target.Character then return false end
+    local lc, lRoot, lHum = getChar(), getHRP(), getHum()
+    if not lRoot or not lHum then return false end
+    local lots = workspace:FindFirstChild("001_Lots")
+    local vehicles = workspace:FindFirstChild("Vehicles")
+    if not lots or not vehicles then return false end
+    local oldCF = lRoot.CFrame
+    local angles = 0
+    local myHouse = lots:FindFirstChild(LP.Name.."House")
+    if not myHouse then
+        local picked
+        for _, lot in ipairs(lots:GetChildren()) do
+            if lot.Name == "For Sale" then
+                for _, num in ipairs(lot:GetDescendants()) do
+                    if num:IsA("NumberValue") and num.Name=="Number" and num.Value<25 and num.Value>10 then
+                        picked = { lot=lot, num=num.Value }
+                        break
+                    end
+                end
+                if picked then break end
+            end
+        end
+        if not picked then return false end
+        local buy = picked.lot:FindFirstChild("BuyHouse")
+        if buy and buy:IsA("BasePart") then
+            lRoot.CFrame = buy.CFrame + Vector3.new(0,-6,0)
+            task.wait(0.5)
+            local cd = buy:FindFirstChild("ClickDetector")
+            if cd then pcall(function() fireclickdetector(cd) end) end
+        end
+        task.wait(0.5)
+        local buildR = getLotBuildR()
+        if buildR then pcall(function() buildR:FireServer(picked.num, "056_House") end) end
+        task.wait(0.5)
+        myHouse = lots:FindFirstChild(LP.Name.."House")
+    end
+    if myHouse then
+        local number
+        for _, x in ipairs(myHouse:GetDescendants()) do
+            if x.Name=="Number" and x:IsA("NumberValue") then number = x.Value break end
+        end
+        local pickR = getHousePickR()
+        if pickR and number then pcall(function() pickR:FireServer("PickingCustomHouse", "049_House", number) end) end
+    end
+    task.wait(0.5)
+    local pcar = vehicles:FindFirstChild(LP.Name.."Car")
+    if not pcar then
+        lRoot.CFrame = CFrame.new(1118.81, 75.998, -1138.61)
+        task.wait(0.5)
+        spawnVehicle("Bus")
+        task.wait(1)
+        pcar = vehicles:FindFirstChild(LP.Name.."Car")
+    end
+    if not pcar then return false end
+    local body = pcar:FindFirstChild("Body")
+    local seat = body and body:FindFirstChild("VehicleSeat")
+    if seat and not lHum.Sit then
+        local endt = tick()+3
+        repeat lRoot.CFrame = seat.CFrame*CFrame.new(0,math.random(-1,1),0) task.wait() until lHum.Sit or tick()>endt
+    end
+    local tHum = target.Character:FindFirstChildOfClass("Humanoid")
+    local tRoot = target.Character:FindFirstChild("HumanoidRootPart")
+    if not tHum or not tRoot then return false end
+    local endt = tick()+8
+    while tick()<endt and not tHum.Sit do
+        angles += 100
+        local base = tRoot.Position + Vector3.new(0,1.5,0) + tHum.MoveDirection * ((tRoot.AssemblyLinearVelocity or tRoot.Velocity).Magnitude/1.1)
+        pcall(function() pcar:SetPrimaryPartCFrame(CFrame.new(base) * CFrame.Angles(math.rad(angles),0,0)) end)
+        task.wait()
+    end
+    if tHum.Sit and myHouse then
+        local sp = myHouse:FindFirstChild("HouseSpawnPosition")
+        if sp then pcall(function() pcar:SetPrimaryPartCFrame(CFrame.new(sp.Position)) end) end
+        task.wait(0.2)
+        local pos = lRoot.Position
+        local region = Region3.new(pos - Vector3.new(30,30,30), pos + Vector3.new(30,30,30))
+        local parts = workspace:FindPartsInRegion3(region, lRoot, math.huge)
+        for _, v in ipairs(parts) do
+            if v.Name == "HumanoidRootPart" then
+                local plr = Players:FindFirstChild(v.Parent.Name)
+                if plr and plr ~= LP then banFromHouse(plr) end
+            end
+        end
+        pcall(function() deleteVehicles() end)
+    end
+    pcall(function() lRoot.CFrame = oldCF end)
+    return true
+end
+
 local flyGUI = nil
 local function createFlyGUI()
-    if flyGUI and flyGUI.Parent then flyGUI.Visible = S.fly return end
+    if flyGUI and flyGUI.Parent then return end
     local pg = LP:FindFirstChild("PlayerGui")
     if not pg then return end
     local sg = Instance.new("ScreenGui")
@@ -685,62 +911,63 @@ local function createFlyGUI()
     sg.ResetOnSpawn = false
     sg.DisplayOrder = 450
     sg.Parent = pg
+
     local fr = Instance.new("Frame")
-    fr.Size = UDim2.fromOffset(220, 130)
-    fr.Position = UDim2.new(0.5, -110, 0.75, 0)
-    fr.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
-    fr.BackgroundTransparency = 0.1
+    fr.Size = UDim2.fromOffset(210, 110)
+    fr.Position = UDim2.new(0.02, 0, 0.35, 0)
+    fr.BackgroundColor3 = Color3.fromRGB(12, 12, 14)
+    fr.BackgroundTransparency = 0.05
     fr.BorderSizePixel = 0
     fr.Parent = sg
-    local uc = Instance.new("UICorner")
-    uc.CornerRadius = UDim.new(0, 12)
-    uc.Parent = fr
-    local st = Instance.new("UIStroke")
-    st.Color = Color3.fromRGB(70, 110, 220)
-    st.Thickness = 1.5
-    st.Parent = fr
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, 0, 0, 24)
-    lbl.Position = UDim2.new(0, 0, 0, 4)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = "FLY ON"
-    lbl.TextColor3 = Color3.fromRGB(110, 160, 255)
-    lbl.Font = Enum.Font.GothamBold
-    lbl.TextSize = 14
-    lbl.Parent = fr
-    local function mkBtn(txt, px, py, w, h, col)
+    local uc = Instance.new("UICorner") uc.CornerRadius = UDim.new(0, 6) uc.Parent = fr
+    local st = Instance.new("UIStroke") st.Color = Color3.fromRGB(200, 30, 30) st.Thickness = 1.5 st.Parent = fr
+
+    local function mkBtn(txt, px, py, w, h, bg, fg)
         local b = Instance.new("TextButton")
         b.Size = UDim2.fromOffset(w, h)
         b.Position = UDim2.fromOffset(px, py)
-        b.BackgroundColor3 = col or Color3.fromRGB(35, 35, 45)
+        b.BackgroundColor3 = bg or Color3.fromRGB(30, 30, 32)
         b.BorderSizePixel = 0
         b.Text = txt
-        b.TextColor3 = Color3.new(1, 1, 1)
+        b.TextColor3 = fg or Color3.fromRGB(255, 55, 55)
         b.Font = Enum.Font.GothamBold
         b.TextSize = 16
         b.AutoButtonColor = false
         b.Parent = fr
-        local c = Instance.new("UICorner")
-        c.CornerRadius = UDim.new(0, 8)
-        c.Parent = b
+        local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 4) c.Parent = b
         return b
     end
-    local upB = mkBtn("UP", 10, 32, 66, 42, Color3.fromRGB(40, 90, 190))
-    local dnB = mkBtn("DOWN", 80, 32, 66, 42, Color3.fromRGB(90, 40, 190))
-    local offB = mkBtn("OFF", 150, 32, 60, 42, Color3.fromRGB(140, 40, 40))
+
+    local closeB = mkBtn("X", 5, 5, 32, 24, Color3.fromRGB(80, 10, 10), Color3.new(1,1,1))
+    local minB = mkBtn("-", 39, 5, 32, 24, Color3.fromRGB(30,30,32))
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.fromOffset(130, 24)
+    title.Position = UDim2.fromOffset(73, 5)
+    title.BackgroundTransparency = 1
+    title.Text = "APEX FLY"
+    title.TextColor3 = Color3.fromRGB(255, 55, 55)
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 12
+    title.TextXAlignment = Enum.TextXAlignment.Right
+    title.Parent = fr
+
+    local upB = mkBtn("↑", 5, 35, 36, 32, Color3.fromRGB(40, 60, 140), Color3.new(1,1,1))
+    local spdPB = mkBtn("+", 43, 35, 36, 32)
+    local dnB = mkBtn("↓", 5, 69, 36, 32, Color3.fromRGB(60, 40, 120), Color3.new(1,1,1))
+    local spdMB = mkBtn("-", 43, 69, 36, 32)
+
     local spdL = Instance.new("TextLabel")
-    spdL.Size = UDim2.fromOffset(70, 28)
-    spdL.Position = UDim2.fromOffset(10, 82)
+    spdL.Size = UDim2.fromOffset(50, 32)
+    spdL.Position = UDim2.fromOffset(81, 69)
     spdL.BackgroundTransparency = 1
-    spdL.Text = "Spd: " .. math.floor(S.flySpd)
-    spdL.TextColor3 = Color3.new(1, 1, 1)
+    spdL.Text = tostring(math.floor(S.flySpd))
+    spdL.TextColor3 = Color3.fromRGB(255, 55, 55)
     spdL.Font = Enum.Font.GothamBold
-    spdL.TextSize = 14
+    spdL.TextSize = 16
     spdL.Parent = fr
-    local spdM = mkBtn("-", 82, 80, 36, 32)
-    local spdP = mkBtn("+", 120, 80, 36, 32)
-    spdM.MouseButton1Click:Connect(function() S.flySpd = math.max(10, S.flySpd - 10) spdL.Text = "Spd: "..math.floor(S.flySpd) end)
-    spdP.MouseButton1Click:Connect(function() S.flySpd = math.min(400, S.flySpd + 10) spdL.Text = "Spd: "..math.floor(S.flySpd) end)
+
+    local flyB = mkBtn("Fly", 133, 69, 70, 32, Color3.fromRGB(140, 20, 20), Color3.new(1,1,1))
+
     local function bindHold(btn, field)
         btn.InputBegan:Connect(function(i)
             if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
@@ -755,16 +982,48 @@ local function createFlyGUI()
     end
     bindHold(upB, "flyUp")
     bindHold(dnB, "flyDown")
-    offB.MouseButton1Click:Connect(function()
+
+    spdPB.MouseButton1Click:Connect(function()
+        S.flySpd = math.min(400, S.flySpd + 10)
+        spdL.Text = tostring(math.floor(S.flySpd))
+    end)
+    spdMB.MouseButton1Click:Connect(function()
+        S.flySpd = math.max(10, S.flySpd - 10)
+        spdL.Text = tostring(math.floor(S.flySpd))
+    end)
+    flyB.MouseButton1Click:Connect(function()
         S.fly = false
         S.flyUp = false
         S.flyDown = false
         syncFly()
     end)
+    closeB.MouseButton1Click:Connect(function()
+        S.fly = false
+        S.flyUp = false
+        S.flyDown = false
+        syncFly()
+        sg.Enabled = false
+    end)
+    minB.MouseButton1Click:Connect(function()
+        fr.Visible = false
+        local reopen = Instance.new("TextButton")
+        reopen.Size = UDim2.fromOffset(36, 36)
+        reopen.Position = UDim2.new(0.02, 0, 0.35, 0)
+        reopen.BackgroundColor3 = Color3.fromRGB(140, 20, 20)
+        reopen.BorderSizePixel = 0
+        reopen.Text = "F"
+        reopen.TextColor3 = Color3.new(1,1,1)
+        reopen.Font = Enum.Font.GothamBold
+        reopen.TextSize = 14
+        reopen.Parent = sg
+        local rc = Instance.new("UICorner") rc.CornerRadius = UDim.new(0, 8) rc.Parent = reopen
+        reopen.MouseButton1Click:Connect(function()
+            fr.Visible = true
+            reopen:Destroy()
+        end)
+    end)
+
     flyGUI = sg
-end
-local function setFlyGUIVisible(v)
-    if flyGUI and flyGUI.Parent then flyGUI.Enabled = v end
 end
 
 local function cleanupFly()
@@ -795,8 +1054,8 @@ local function syncFly()
         return
     end
     if not flyGUI or not flyGUI.Parent then createFlyGUI() end
-    setFlyGUIVisible(true)
-    setLoop("fly", true, RunService.Heartbeat, function(dt)
+    if flyGUI and flyGUI.Parent then flyGUI.Enabled = true end
+    setLoop("fly", true, RunService.Heartbeat, function()
         if not S.fly then return end
         local r, h = getHRP(), getHum()
         if not r or not h then return end
@@ -805,14 +1064,17 @@ local function syncFly()
         if not bv then
             bv = Instance.new("BodyVelocity")
             bv.Name = "APEX_Vel"
-            bv.MaxForce = Vector3.new(1e5,1e5,1e5)
+            bv.MaxForce = Vector3.new(1e6, 1e6, 1e6)
+            bv.P = 50000
+            bv.Velocity = Vector3.zero
             bv.Parent = r
         end
         if not bg then
             bg = Instance.new("BodyGyro")
             bg.Name = "APEX_Gyro"
-            bg.MaxTorque = Vector3.new(1e5,1e5,1e5)
-            bg.P = 1e4
+            bg.MaxTorque = Vector3.new(1e6, 1e6, 1e6)
+            bg.P = 10000
+            bg.D = 500
             bg.Parent = r
         end
         local mv = Vector3.zero
@@ -850,7 +1112,6 @@ local function syncFly()
             end
         end
         h.PlatformStand = true
-        pcall(function() h:ChangeState(Enum.HumanoidStateType.Flying) end)
     end)
 end
 
@@ -1342,7 +1603,7 @@ local function flingBus(target)
     if not bus then
         lRoot.CFrame = CFrame.new(1118.81, 75.998, -1138.61)
         task.wait(0.4)
-        spawnVehicle("SchoolBus")
+        spawnVehicle("Bus")
         task.wait(1)
         bus = getBus()
     end
@@ -1462,7 +1723,7 @@ local function dupeCouch()
         found.Parent = LP.Backpack
         found.Parent = lc
         task.wait(0.1)
-        for m = 1, dupes do
+        for _ = 1, dupes do
             if not S.dupeCouchActive then break end
             pcall(function() pickR:InvokeServer("PickingTools", toolName) end)
             local bp = LP:FindFirstChild("Backpack")
@@ -1478,9 +1739,7 @@ local function dupeCouch()
             local bpC2 = bp:FindFirstChild(toolName)
             if bpC2 then bpC2.Parent = c end
             local endt = tick()+2
-            repeat
-                task.wait()
-            until not c:FindFirstChild(toolName) or tick()>endt
+            repeat task.wait() until not c:FindFirstChild(toolName) or tick()>endt
         end
         lRoot.Anchored = false
         task.wait(0.5)
@@ -1491,102 +1750,25 @@ local function dupeCouch()
     end)
 end
 
-local function houseBanKill(selectedName)
-    local target = selectedName and Players:FindFirstChild(selectedName)
-    if not target or not target.Character then return false end
-    local lc, lRoot, lHum = getChar(), getHRP(), getHum()
-    if not lRoot or not lHum then return false end
-    local lots = workspace:FindFirstChild("001_Lots")
-    local vehicles = workspace:FindFirstChild("Vehicles")
-    if not lots or not vehicles then return false end
-    local oldCF = lRoot.CFrame
-    local angles = 0
-    local myHouse = lots:FindFirstChild(LP.Name.."House")
-    if not myHouse then
-        local picked
-        for _, lot in ipairs(lots:GetChildren()) do
-            if lot.Name == "For Sale" then
-                for _, num in ipairs(lot:GetDescendants()) do
-                    if num:IsA("NumberValue") and num.Name=="Number" and num.Value<25 and num.Value>10 then
-                        picked = { lot=lot, num=num.Value }
-                        break
-                    end
-                end
-                if picked then break end
-            end
-        end
-        if not picked then return false end
-        local buy = picked.lot:FindFirstChild("BuyHouse")
-        if buy and buy:IsA("BasePart") then
-            lRoot.CFrame = buy.CFrame + Vector3.new(0,-6,0)
-            task.wait(0.5)
-            local cd = buy:FindFirstChild("ClickDetector")
-            if cd then pcall(function() fireclickdetector(cd) end) end
-        end
-        task.wait(0.5)
-        local buildR = getLotBuildR()
-        if buildR then pcall(function() buildR:FireServer(picked.num, "056_House") end) end
-        task.wait(0.5)
-        myHouse = lots:FindFirstChild(LP.Name.."House")
-    end
-    if myHouse then
-        local number
-        for _, x in ipairs(myHouse:GetDescendants()) do
-            if x.Name=="Number" and x:IsA("NumberValue") then number = x.Value break end
-        end
-        local pickR = getHousePickR()
-        if pickR and number then pcall(function() pickR:FireServer("PickingCustomHouse", "049_House", number) end) end
-    end
-    task.wait(0.5)
-    local pcar = vehicles:FindFirstChild(LP.Name.."Car")
-    if not pcar then
-        lRoot.CFrame = CFrame.new(1118.81, 75.998, -1138.61)
-        task.wait(0.5)
-        spawnVehicle("SchoolBus")
-        task.wait(1)
-        pcar = vehicles:FindFirstChild(LP.Name.."Car")
-    end
-    if not pcar then return false end
-    local body = pcar:FindFirstChild("Body")
-    local seat = body and body:FindFirstChild("VehicleSeat")
-    if seat and not lHum.Sit then
-        local endt = tick()+3
-        repeat lRoot.CFrame = seat.CFrame*CFrame.new(0,math.random(-1,1),0) task.wait() until lHum.Sit or tick()>endt
-    end
-    local tHum = target.Character:FindFirstChildOfClass("Humanoid")
-    local tRoot = target.Character:FindFirstChild("HumanoidRootPart")
-    if not tHum or not tRoot then return false end
-    local endt = tick()+8
-    while tick()<endt and not tHum.Sit do
-        angles += 100
-        local base = tRoot.Position + Vector3.new(0,1.5,0) + tHum.MoveDirection * ((tRoot.AssemblyLinearVelocity or tRoot.Velocity).Magnitude/1.1)
-        pcall(function() pcar:SetPrimaryPartCFrame(CFrame.new(base) * CFrame.Angles(math.rad(angles),0,0)) end)
-        task.wait()
-    end
-    if tHum.Sit and myHouse then
-        local sp = myHouse:FindFirstChild("HouseSpawnPosition")
-        if sp then pcall(function() pcar:SetPrimaryPartCFrame(CFrame.new(sp.Position)) end) end
-        task.wait(0.2)
-        local pos = lRoot.Position
-        local region = Region3.new(pos - Vector3.new(30,30,30), pos + Vector3.new(30,30,30))
-        local parts = workspace:FindPartsInRegion3(region, lRoot, math.huge)
-        for _, v in ipairs(parts) do
-            if v.Name == "HumanoidRootPart" then
-                local plr = Players:FindFirstChild(v.Parent.Name)
-                if plr and plr ~= LP then banFromHouse(plr) end
-            end
-        end
-        pcall(function() deleteVehicles() end)
-    end
-    pcall(function() lRoot.CFrame = oldCF end)
-    return true
+local function dispatchKill(t)
+    if not t then return false end
+    local m = S.killMethod
+    if m == "Couch Sweep Void" then return killCouchSweep(t, false)
+    elseif m == "Couch Sweep Void (Fast)" then return killCouchSweep(t, true)
+    elseif m == "Seat Sweep Void" then return killSeatSweep(t, S.killTool or "Chair")
+    elseif m == "Bus Void" then return killVehicleVoid(t, "Bus", "BV")
+    elseif m == "Car Void" then return killVehicleVoid(t, "FordGT", "CV")
+    elseif m == "Give Tool to Target" then return killGive(t)
+    elseif m == "House Ban Kill" then return houseBanKill(t.Name)
+    elseif m == "Fling Down" then return flingDown(t)
+    else return killCouchSweep(t, false) end
 end
 
 pcall(function() if type(Airflow.PreloadIcons)=="function" then Airflow:PreloadIcons() end end)
 
 local Window = Airflow:CreateWindow({
     Name = "APEX HUB",
-    LoadingSubtitle = "v10.2 - " .. LP.Name,
+    LoadingSubtitle = "v11.0 - " .. LP.Name,
     ToggleKey = Enum.KeyCode.RightShift,
     Icon = "crown",
     Size = UDim2.fromOffset(S.winW, S.winH),
@@ -1965,7 +2147,7 @@ local okUI, errUI = pcall(function()
             notify({ Title="Fling", Content=ok and "Started" or "Failed", Type=ok and "success" or "error" })
         end)
     end })
-    SizeBox:CreateButton({ Name="Fling Bus", Desc="SchoolBus sweep", Callback=function()
+    SizeBox:CreateButton({ Name="Fling Bus", Desc="Bus sweep", Callback=function()
         if not S.target then notify({ Title="Fling", Content="Select target", Type="warning" }) return end
         task.spawn(function()
             local ok = flingBus(S.target)
@@ -2009,19 +2191,14 @@ local okUI, errUI = pcall(function()
     for _, p in ipairs(Players:GetPlayers()) do if p ~= LP then table.insert(kTL, p.Name) end end
     if #kTL == 0 then kTL = {"(none)"} end
     killTargetDropdown = KillBox:CreateDropdown({ Name="Select Target", Desc="Choose target", Options=kTL, Default="(none)", Callback=function(v) S.target = Players:FindFirstChild(tostring(v)) end })
-    KillBox:CreateDropdown({ Name="Kill Tool", Desc="Couch most reliable", Options=KillTools, Default="Couch", Callback=function(v) S.killTool = tostring(v) logKill("Tool: "..S.killTool) end })
-    KillBox:CreateDropdown({ Name="Kill Method", Desc="Choose method", Options={"Couch Sweep Void","Couch Sweep Void (Fast)","Bus Sweep Void","Give Tool to Target","House Ban Kill"}, Default="Couch Sweep Void", Callback=function(v) S.killMethod = tostring(v) logKill("Method: "..S.killMethod) end })
+    KillBox:CreateDropdown({ Name="Kill Tool", Desc="For Seat Sweep / Give", Options=KillTools, Default="Bomb", Callback=function(v) S.killTool = tostring(v) logKill("Tool: "..S.killTool) end })
+    KillBox:CreateDropdown({ Name="Kill Method", Desc="Choose method", Options={"Couch Sweep Void","Couch Sweep Void (Fast)","Seat Sweep Void","Bus Void","Car Void","Give Tool to Target","House Ban Kill","Fling Down"}, Default="Couch Sweep Void", Callback=function(v) S.killMethod = tostring(v) logKill("Method: "..S.killMethod) end })
     KillBox:CreateButton({ Name="Kill Target", Desc="Kill selected", Callback=function()
         if S.killInProgress then notify({ Title="Kill", Content="Busy", Type="warning" }) return end
         local t = S.target
         if not t then notify({ Title="Kill", Content="Select target", Type="warning" }) return end
         task.spawn(function()
-            local ok
-            if S.killMethod == "Give Tool to Target" then ok = killGive(t)
-            elseif S.killMethod == "Bus Sweep Void" then ok = killBusSweep(t)
-            elseif S.killMethod == "House Ban Kill" then ok = houseBanKill(t.Name)
-            elseif S.killMethod == "Couch Sweep Void (Fast)" then ok = killCouchSweep(t, true)
-            else ok = killCouchSweep(t, false) end
+            local ok = dispatchKill(t)
             notify({ Title="Kill", Content=ok and ("Killed "..t.Name) or ("Failed: "..tostring(S.lastLog)), Type=ok and "success" or "error" })
         end)
     end })
@@ -2036,11 +2213,7 @@ local okUI, errUI = pcall(function()
                         local lh = getHum()
                         if not lh or lh.Health <= 0 then break end
                         n = n + 1
-                        local ok
-                        if S.killMethod == "Bus Sweep Void" then ok = killBusSweep(p)
-                        elseif S.killMethod == "Give Tool to Target" then ok = killGive(p)
-                        elseif S.killMethod == "House Ban Kill" then ok = houseBanKill(p.Name)
-                        else ok = killCouchSweep(p, S.killMethod=="Couch Sweep Void (Fast)") end
+                        local ok = dispatchKill(p)
                         if ok then k = k + 1 end
                         task.wait(0.6)
                     end
@@ -2575,4 +2748,4 @@ _G.ApexBH_Cleanup = function()
     _G.ApexBH_Cleanup = nil
 end
 
-notify({ Title="APEX HUB", Content="v10.2 Full Loaded - "..LP.Name, Duration=4, Type="success" })
+notify({ Title="APEX HUB", Content="v11.0 Loaded - "..LP.Name, Duration=4, Type="success" })

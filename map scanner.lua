@@ -1,3 +1,4 @@
+
 if _G.ApexScanner_Cleanup then pcall(_G.ApexScanner_Cleanup) end
 
 local Airflow
@@ -34,6 +35,7 @@ local S = {
     testerPath = "",
     testerArgs = "",
     autoRescan = true,
+    partAttrs = false,
 }
 
 local D = {
@@ -42,10 +44,14 @@ local D = {
     clickDetectors = {}, proximityPrompts = {},
     workspaceTop = {}, players = {}, vulns = {},
     scanTime = 0,
+    scanning = false,
+    processed = 0,
 }
 
+local productName = nil
 local spyEnabled = false
 local spyLog = {}
+local spyDirty = false
 local spyHookFn = nil
 local oldNamecall = nil
 local testerResult = ""
@@ -218,224 +224,223 @@ local function sortItems(items)
     end)
 end
 
-local function scanAll()
-    local t0 = os.clock()
-    D.remotes = {} D.functions = {} D.attributes = {} D.values = {} D.tools = {}
-    D.scripts = {} D.clickDetectors = {} D.proximityPrompts = {}
-    D.workspaceTop = {} D.players = {} D.vulns = {}
+local scanDoneCallbacks = {}
 
-    local seenTools = {}
-    local seenRemotes = {}
-    local seenAttrs = {}
-    local seenVals = {}
-    local seenScripts = {}
-
-    local function processRemote(d, origin)
-        if seenRemotes[d] then return end
-        seenRemotes[d] = true
-        if d:IsA("RemoteEvent") or d:IsA("UnreliableRemoteEvent") then
-            table.insert(D.remotes, { name = d.Name, path = getPath(d), lua = getLuaPath(d), parent = d.Parent and d.Parent.Name or "", class = d.ClassName, origin = origin, interesting = isInteresting(d.Name) })
-        elseif d:IsA("RemoteFunction") then
-            table.insert(D.functions, { name = d.Name, path = getPath(d), lua = getLuaPath(d), parent = d.Parent and d.Parent.Name or "", class = d.ClassName, origin = origin, interesting = isInteresting(d.Name) })
-        elseif d:IsA("BindableEvent") then
-            table.insert(D.remotes, { name = d.Name, path = getPath(d), lua = getLuaPath(d), parent = d.Parent and d.Parent.Name or "", class = d.ClassName, origin = origin, interesting = isInteresting(d.Name) })
-        elseif d:IsA("BindableFunction") then
-            table.insert(D.functions, { name = d.Name, path = getPath(d), lua = getLuaPath(d), parent = d.Parent and d.Parent.Name or "", class = d.ClassName, origin = origin, interesting = isInteresting(d.Name) })
-        end
+local function processOne(d, origin, seenTools)
+    if d:IsA("RemoteEvent") or d:IsA("UnreliableRemoteEvent") then
+        table.insert(D.remotes, { name = d.Name, path = getPath(d), lua = getLuaPath(d), parent = d.Parent and d.Parent.Name or "", class = d.ClassName, origin = origin, interesting = isInteresting(d.Name) })
+    elseif d:IsA("RemoteFunction") then
+        table.insert(D.functions, { name = d.Name, path = getPath(d), lua = getLuaPath(d), parent = d.Parent and d.Parent.Name or "", class = d.ClassName, origin = origin, interesting = isInteresting(d.Name) })
+    elseif d:IsA("BindableEvent") then
+        table.insert(D.remotes, { name = d.Name, path = getPath(d), lua = getLuaPath(d), parent = d.Parent and d.Parent.Name or "", class = d.ClassName, origin = origin, interesting = isInteresting(d.Name) })
+    elseif d:IsA("BindableFunction") then
+        table.insert(D.functions, { name = d.Name, path = getPath(d), lua = getLuaPath(d), parent = d.Parent and d.Parent.Name or "", class = d.ClassName, origin = origin, interesting = isInteresting(d.Name) })
     end
 
-    local function processAttrs(d, origin)
-        if seenAttrs[d] then return end
-        local ok, attrs = pcall(function() return d:GetAttributes() end)
-        if not ok or not attrs then return end
-        local filtered = {}
-        local anyI = false
-        for k, v in pairs(attrs) do
-            local lk = string.lower(k)
-            if not lk:find("rbx", 1, true) and not lk:find("archivable", 1, true) then
-                filtered[k] = v
-                if not anyI and isInteresting(k) then anyI = true end
-            end
-        end
-        if next(filtered) then
-            seenAttrs[d] = true
-            table.insert(D.attributes, { name = d.Name, path = getPath(d), lua = getLuaPath(d), class = d.ClassName, origin = origin, attrs = filtered, interesting = anyI })
-        end
+    if d:IsA("LocalScript") or d:IsA("Script") or d:IsA("ModuleScript") then
+        local disabled = false
+        pcall(function() disabled = d.Disabled end)
+        table.insert(D.scripts, { name = d.Name, path = getPath(d), lua = getLuaPath(d), class = d.ClassName, origin = origin, disabled = disabled, interesting = isInteresting(d.Name) })
     end
 
-    local function processScript(d, origin)
-        if seenScripts[d] then return end
-        if d:IsA("LocalScript") or d:IsA("Script") or d:IsA("ModuleScript") then
-            seenScripts[d] = true
-            local disabled = false
-            pcall(function() disabled = d.Disabled end)
-            table.insert(D.scripts, { name = d.Name, path = getPath(d), lua = getLuaPath(d), class = d.ClassName, origin = origin, disabled = disabled, interesting = isInteresting(d.Name) })
-        end
+    if d:IsA("ValueBase") then
+        local valStr = ""
+        pcall(function() valStr = formatValue(d.Value) end)
+        local valKey = tostring(valStr)
+        table.insert(D.values, { name = d.Name, path = getPath(d), lua = getLuaPath(d), class = d.ClassName, origin = origin, value = valKey, interesting = isInteresting(d.Name) or isInteresting(valKey) })
     end
 
-    local function processValue(d, origin)
-        if seenVals[d] then return end
-        if d:IsA("ValueBase") then
-            seenVals[d] = true
-            local valStr = ""
-            pcall(function() valStr = formatValue(d.Value) end)
-            local valKey = tostring(valStr)
-            table.insert(D.values, { name = d.Name, path = getPath(d), lua = getLuaPath(d), class = d.ClassName, origin = origin, value = valKey, interesting = isInteresting(d.Name) or isInteresting(valKey) })
-        end
-    end
-
-    local function processTool(d, origin)
-        if seenTools[d] then return end
-        if d:IsA("Tool") then
+    if d:IsA("Tool") then
+        if not seenTools[d] then
             seenTools[d] = true
             table.insert(D.tools, { name = d.Name, path = getPath(d), lua = getLuaPath(d), class = d.ClassName, origin = origin, interesting = isInteresting(d.Name) })
         end
     end
 
-    local function processClick(d, origin)
-        if d:IsA("ClickDetector") then
-            table.insert(D.clickDetectors, { name = d.Name, path = getPath(d), lua = getLuaPath(d), parent = d.Parent and d.Parent.Name or "", origin = origin, maxDist = d.MaxActivationDistance, interesting = isInteresting(d.Name) })
-        elseif d:IsA("ProximityPrompt") then
-            table.insert(D.proximityPrompts, { name = d.Name, path = getPath(d), lua = getLuaPath(d), parent = d.Parent and d.Parent.Name or "", origin = origin, actionText = d.ActionText, objectText = d.ObjectText, holdDuration = d.HoldDuration, maxDist = d.MaxActivationDistance, interesting = isInteresting(d.Name) or isInteresting(d.ActionText) or isInteresting(d.ObjectText) })
-        end
+    if d:IsA("ClickDetector") then
+        table.insert(D.clickDetectors, { name = d.Name, path = getPath(d), lua = getLuaPath(d), parent = d.Parent and d.Parent.Name or "", origin = origin, maxDist = d.MaxActivationDistance, interesting = isInteresting(d.Name) })
+    elseif d:IsA("ProximityPrompt") then
+        table.insert(D.proximityPrompts, { name = d.Name, path = getPath(d), lua = getLuaPath(d), parent = d.Parent and d.Parent.Name or "", origin = origin, actionText = d.ActionText, objectText = d.ObjectText, holdDuration = d.HoldDuration, maxDist = d.MaxActivationDistance, interesting = isInteresting(d.Name) or isInteresting(d.ActionText) or isInteresting(d.ObjectText) })
     end
 
-    local roots = {
-        { inst = RS, origin = "RS" },
-        { inst = Workspace, origin = "WS" },
-        { inst = StarterPlayer, origin = "SP" },
-        { inst = StarterGui, origin = "SG" },
-        { inst = StarterPack, origin = "STP" },
-        { inst = Lighting, origin = "LT" },
-        { inst = SoundService, origin = "SS" },
-        { inst = Teams, origin = "TM" },
-    }
-
-    for _, root in ipairs(roots) do
-        if root.inst then
-            local ok, desc = pcall(function() return root.inst:GetDescendants() end)
-            if ok and desc then
-                for _, d in ipairs(desc) do
-                    pcall(processRemote, d, root.origin)
-                    pcall(processAttrs, d, root.origin)
-                    pcall(processScript, d, root.origin)
-                    pcall(processValue, d, root.origin)
-                    pcall(processTool, d, root.origin)
-                    pcall(processClick, d, root.origin)
+    if (not d:IsA("BasePart")) or S.partAttrs then
+        local ok, attrs = pcall(d.GetAttributes, d)
+        if ok and attrs and next(attrs) then
+            local filtered = {}
+            local anyI = false
+            for k, v in pairs(attrs) do
+                local lk = string.lower(k)
+                if not lk:find("rbx", 1, true) and not lk:find("archivable", 1, true) then
+                    filtered[k] = v
+                    if not anyI and isInteresting(k) then anyI = true end
                 end
             end
-        end
-    end
-
-    for _, c in ipairs(Workspace:GetChildren()) do
-        local cc, dc = 0, 0
-        pcall(function() cc = #c:GetChildren() dc = #c:GetDescendants() end)
-        table.insert(D.workspaceTop, { name = c.Name, path = getPath(c), lua = getLuaPath(c), class = c.ClassName, origin = "WS", children = cc, descendants = dc, interesting = isInteresting(c.Name) })
-    end
-    for _, c in ipairs(RS:GetChildren()) do
-        local cc, dc = 0, 0
-        pcall(function() cc = #c:GetChildren() dc = #c:GetDescendants() end)
-        table.insert(D.workspaceTop, { name = c.Name, path = getPath(c), lua = getLuaPath(c), class = c.ClassName, origin = "RS", children = cc, descendants = dc, interesting = isInteresting(c.Name) })
-    end
-
-    for _, p in ipairs(Players:GetPlayers()) do
-        local pa, ca = {}, {}
-        pcall(function() pa = p:GetAttributes() end)
-        if p.Character then pcall(function() ca = p.Character:GetAttributes() end) end
-        local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
-        local bp = p:FindFirstChild("Backpack")
-        local bpTools = {}
-        if bp then
-            for _, t in ipairs(bp:GetChildren()) do
-                if t:IsA("Tool") then
-                    table.insert(bpTools, t.Name)
-                    pcall(processTool, t, "BP")
-                end
+            if next(filtered) then
+                table.insert(D.attributes, { name = d.Name, path = getPath(d), lua = getLuaPath(d), class = d.ClassName, origin = origin, attrs = filtered, interesting = anyI })
             end
         end
-        local equipped = ""
-        if p.Character then
-            for _, t in ipairs(p.Character:GetChildren()) do
-                if t:IsA("Tool") then equipped = t.Name pcall(processTool, t, "EQ") end
-            end
-        end
-        table.insert(D.players, {
-            name = p.Name, path = "Players/" .. p.Name, lua = "Players:FindFirstChild(" .. string.format("%q", p.Name) .. ")",
-            display = p.DisplayName, userId = p.UserId,
-            team = p.Team and p.Team.Name or "None",
-            attrs = pa, charAttrs = ca,
-            health = hum and hum.Health or 0, maxHealth = hum and hum.MaxHealth or 0,
-            state = hum and tostring(hum:GetState()) or "None",
-            walkSpeed = hum and hum.WalkSpeed or 0, jumpPower = hum and hum.JumpPower or 0,
-            seated = hum and hum.SeatPart and hum.SeatPart.Name or "",
-            backpack = bpTools, equipped = equipped,
-            isLocal = p == LP,
-            interesting = next(pa) ~= nil or next(ca) ~= nil,
-        })
     end
-
-    local function addVuln(sev, title, detail, path, lua)
-        table.insert(D.vulns, { name = title, path = path or "", lua = lua or "", sev = sev, title = title, detail = detail, interesting = true })
-    end
-
-    for _, r in ipairs(D.remotes) do
-        if r.interesting then addVuln("high", "RemoteEvent [" .. r.interesting .. "]", r.name, r.path, r.lua) end
-    end
-    for _, r in ipairs(D.functions) do
-        if r.interesting then addVuln("high", "RemoteFunction [" .. r.interesting .. "]", r.name, r.path, r.lua) end
-    end
-    for _, s in ipairs(D.scripts) do
-        if s.interesting then addVuln("medium", "Script [" .. s.interesting .. "]", s.name .. " (" .. s.class .. ")", s.path, s.lua) end
-    end
-    for _, t in ipairs(D.tools) do
-        if t.interesting then addVuln("low", "Tool [" .. t.interesting .. "]", t.name, t.path, t.lua) end
-    end
-    for _, v in ipairs(D.values) do
-        if v.interesting then addVuln("low", "Value [" .. tostring(v.interesting) .. "]", v.name .. " = " .. v.value, v.path, v.lua) end
-    end
-    if #D.players > 0 then
-        local noA = 0
-        for _, p in ipairs(D.players) do
-            if not next(p.attrs) and not next(p.charAttrs) then noA = noA + 1 end
-        end
-        if noA == #D.players then
-            addVuln("medium", "No Player Attributes", "All players have no custom attributes - state is client-side or remote-driven", "Players", "Players")
-        end
-    end
-    local fpdh = Workspace.FallenPartsDestroyHeight
-    if fpdh and fpdh > -500 then
-        addVuln("low", "Standard Void Height", "FallenPartsDestroyHeight = " .. tostring(fpdh), "Workspace", "workspace")
-    end
-    for _, c in ipairs(D.clickDetectors) do
-        if c.maxDist and c.maxDist > 100 then
-            addVuln("medium", "High-Range ClickDetector", c.name .. " dist=" .. tostring(c.maxDist), c.path, c.lua)
-        end
-    end
-    for _, pp in ipairs(D.proximityPrompts) do
-        if pp.holdDuration and pp.holdDuration <= 0.05 and pp.maxDist and pp.maxDist >= 20 then
-            addVuln("medium", "Instant Long-Range ProximityPrompt", pp.name .. " hold=" .. tostring(pp.holdDuration) .. " dist=" .. tostring(pp.maxDist), pp.path, pp.lua)
-        end
-    end
-
-    sortItems(D.remotes)
-    sortItems(D.functions)
-    sortItems(D.attributes)
-    sortItems(D.values)
-    sortItems(D.tools)
-    sortItems(D.scripts)
-    sortItems(D.clickDetectors)
-    sortItems(D.proximityPrompts)
-    sortItems(D.workspaceTop)
-    sortItems(D.players)
-    sortItems(D.vulns)
-
-    D.scanTime = os.clock() - t0
-    print(string.format("[APEX SCAN] %.3fs | RE:%d RF:%d Attr:%d Val:%d Tool:%d Scr:%d CD:%d PP:%d Vulns:%d",
-        D.scanTime, #D.remotes, #D.functions, #D.attributes, #D.values, #D.tools,
-        #D.scripts, #D.clickDetectors, #D.proximityPrompts, #D.vulns))
 end
 
-scanAll()
+local function scanAllAsync()
+    if D.scanning then return end
+    D.scanning = true
+    D.processed = 0
+    task.spawn(function()
+        local t0 = os.clock()
+        D.remotes = {} D.functions = {} D.attributes = {} D.values = {} D.tools = {}
+        D.scripts = {} D.clickDetectors = {} D.proximityPrompts = {}
+        D.workspaceTop = {} D.players = {} D.vulns = {}
+
+        local seenTools = {}
+
+        local roots = {
+            { inst = RS, origin = "RS" },
+            { inst = Workspace, origin = "WS" },
+            { inst = StarterPlayer, origin = "SP" },
+            { inst = StarterGui, origin = "SG" },
+            { inst = StarterPack, origin = "STP" },
+            { inst = Lighting, origin = "LT" },
+            { inst = SoundService, origin = "SS" },
+            { inst = Teams, origin = "TM" },
+        }
+
+        for _, root in ipairs(roots) do
+            if root.inst then
+                local ok, desc = pcall(root.inst.GetDescendants, root.inst)
+                if ok and desc then
+                    for _, d in ipairs(desc) do
+                        pcall(processOne, d, root.origin, seenTools)
+                        D.processed = D.processed + 1
+                        if D.processed % 3000 == 0 then
+                            task.wait()
+                        end
+                    end
+                end
+            end
+            task.wait()
+        end
+
+        for _, c in ipairs(Workspace:GetChildren()) do
+            local cc, dc = 0, 0
+            pcall(function() cc = #c:GetChildren() dc = #c:GetDescendants() end)
+            table.insert(D.workspaceTop, { name = c.Name, path = getPath(c), lua = getLuaPath(c), class = c.ClassName, origin = "WS", children = cc, descendants = dc, interesting = isInteresting(c.Name) })
+        end
+        for _, c in ipairs(RS:GetChildren()) do
+            local cc, dc = 0, 0
+            pcall(function() cc = #c:GetChildren() dc = #c:GetDescendants() end)
+            table.insert(D.workspaceTop, { name = c.Name, path = getPath(c), lua = getLuaPath(c), class = c.ClassName, origin = "RS", children = cc, descendants = dc, interesting = isInteresting(c.Name) })
+        end
+
+        for _, p in ipairs(Players:GetPlayers()) do
+            local pa, ca = {}, {}
+            pcall(function() pa = p:GetAttributes() end)
+            if p.Character then pcall(function() ca = p.Character:GetAttributes() end) end
+            local hum = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+            local bp = p:FindFirstChild("Backpack")
+            local bpTools = {}
+            if bp then
+                for _, t in ipairs(bp:GetChildren()) do
+                    if t:IsA("Tool") then
+                        table.insert(bpTools, t.Name)
+                        if not seenTools[t] then
+                            seenTools[t] = true
+                            table.insert(D.tools, { name = t.Name, path = getPath(t), lua = getLuaPath(t), class = t.ClassName, origin = "BP", interesting = isInteresting(t.Name) })
+                        end
+                    end
+                end
+            end
+            local equipped = ""
+            if p.Character then
+                for _, t in ipairs(p.Character:GetChildren()) do
+                    if t:IsA("Tool") then
+                        equipped = t.Name
+                        if not seenTools[t] then
+                            seenTools[t] = true
+                            table.insert(D.tools, { name = t.Name, path = getPath(t), lua = getLuaPath(t), class = t.ClassName, origin = "EQ", interesting = isInteresting(t.Name) })
+                        end
+                    end
+                end
+            end
+            table.insert(D.players, {
+                name = p.Name, path = "Players/" .. p.Name, lua = "Players:FindFirstChild(" .. string.format("%q", p.Name) .. ")",
+                display = p.DisplayName, userId = p.UserId,
+                team = p.Team and p.Team.Name or "None",
+                attrs = pa, charAttrs = ca,
+                health = hum and hum.Health or 0, maxHealth = hum and hum.MaxHealth or 0,
+                state = hum and tostring(hum:GetState()) or "None",
+                walkSpeed = hum and hum.WalkSpeed or 0, jumpPower = hum and hum.JumpPower or 0,
+                seated = hum and hum.SeatPart and hum.SeatPart.Name or "",
+                backpack = bpTools, equipped = equipped,
+                isLocal = p == LP,
+                interesting = next(pa) ~= nil or next(ca) ~= nil,
+            })
+        end
+
+        local function addVuln(sev, title, detail, path, lua)
+            table.insert(D.vulns, { name = title, path = path or "", lua = lua or "", sev = sev, title = title, detail = detail, interesting = true })
+        end
+
+        for _, r in ipairs(D.remotes) do
+            if r.interesting then addVuln("high", "RemoteEvent [" .. r.interesting .. "]", r.name, r.path, r.lua) end
+        end
+        for _, r in ipairs(D.functions) do
+            if r.interesting then addVuln("high", "RemoteFunction [" .. r.interesting .. "]", r.name, r.path, r.lua) end
+        end
+        for _, s in ipairs(D.scripts) do
+            if s.interesting then addVuln("medium", "Script [" .. s.interesting .. "]", s.name .. " (" .. s.class .. ")", s.path, s.lua) end
+        end
+        for _, t in ipairs(D.tools) do
+            if t.interesting then addVuln("low", "Tool [" .. t.interesting .. "]", t.name, t.path, t.lua) end
+        end
+        for _, v in ipairs(D.values) do
+            if v.interesting then addVuln("low", "Value [" .. tostring(v.interesting) .. "]", v.name .. " = " .. v.value, v.path, v.lua) end
+        end
+        if #D.players > 0 then
+            local noA = 0
+            for _, p in ipairs(D.players) do
+                if not next(p.attrs) and not next(p.charAttrs) then noA = noA + 1 end
+            end
+            if noA == #D.players then
+                addVuln("medium", "No Player Attributes", "All players have no custom attributes - state is client-side or remote-driven", "Players", "Players")
+            end
+        end
+        local fpdh = Workspace.FallenPartsDestroyHeight
+        if fpdh and fpdh > -500 then
+            addVuln("low", "Standard Void Height", "FallenPartsDestroyHeight = " .. tostring(fpdh), "Workspace", "workspace")
+        end
+        for _, c in ipairs(D.clickDetectors) do
+            if c.maxDist and c.maxDist > 100 then
+                addVuln("medium", "High-Range ClickDetector", c.name .. " dist=" .. tostring(c.maxDist), c.path, c.lua)
+            end
+        end
+        for _, pp in ipairs(D.proximityPrompts) do
+            if pp.holdDuration and pp.holdDuration <= 0.05 and pp.maxDist and pp.maxDist >= 20 then
+                addVuln("medium", "Instant Long-Range ProximityPrompt", pp.name .. " hold=" .. tostring(pp.holdDuration) .. " dist=" .. tostring(pp.maxDist), pp.path, pp.lua)
+            end
+        end
+
+        sortItems(D.remotes)
+        sortItems(D.functions)
+        sortItems(D.attributes)
+        sortItems(D.values)
+        sortItems(D.tools)
+        sortItems(D.scripts)
+        sortItems(D.clickDetectors)
+        sortItems(D.proximityPrompts)
+        sortItems(D.workspaceTop)
+        sortItems(D.players)
+        sortItems(D.vulns)
+
+        D.scanTime = os.clock() - t0
+        D.scanning = false
+        print(string.format("[APEX SCAN] %.3fs | RE:%d RF:%d Attr:%d Val:%d Tool:%d Scr:%d CD:%d PP:%d Vulns:%d",
+            D.scanTime, #D.remotes, #D.functions, #D.attributes, #D.values, #D.tools,
+            #D.scripts, #D.clickDetectors, #D.proximityPrompts, #D.vulns))
+
+        for _, cb in ipairs(scanDoneCallbacks) do pcall(cb) end
+    end)
+end
 
 local function addSpyEntry(self, method, ...)
     local args = table.pack(...)
@@ -447,11 +452,9 @@ local function addSpyEntry(self, method, ...)
             parts[i] = getPath(v)
         elseif type(v) == "string" then
             parts[i] = string.format("%q", v)
-        elseif tv == "Color3" then
+        elseif tv == "Color3" or tv == "Vector3" or tv == "CFrame" or tv == "BrickColor" then
             parts[i] = formatValue(v)
-        elseif tv == "Vector3" or tv == "CFrame" or tv == "BrickColor" then
-            parts[i] = formatValue(v)
-        elseif type(v) == "table" or type(v) == "userdata" or tv == "Color3" then
+        elseif type(v) == "table" or type(v) == "userdata" then
             local ok, s = pcall(function() return HttpService:JSONEncode(v) end)
             parts[i] = (ok and s) and s or tostring(v)
         else
@@ -469,7 +472,8 @@ local function addSpyEntry(self, method, ...)
         interesting = isInteresting(self.Name),
     }
     table.insert(spyLog, 1, entry)
-    if #spyLog > 250 then table.remove(spyLog) end
+    if #spyLog > 200 then table.remove(spyLog) end
+    spyDirty = true
 end
 
 local function startSpy()
@@ -581,7 +585,7 @@ end
 
 local listRefreshers = {}
 
-local function makeList(groupbox, itemsRef, formatter, placeholder, height)
+local function makeList(groupbox, itemsRef, formatter, placeholder, height, maxRender)
     local searchText = ""
     local holder = Instance.new("Frame")
     holder.Size = UDim2.new(1, -8, 0, height or 340)
@@ -634,7 +638,7 @@ local function makeList(groupbox, itemsRef, formatter, placeholder, height)
                 if hay:lower():find(q, 1, true) then table.insert(filtered, it) end
             end
         end
-        local cap = 400
+        local cap = maxRender or 400
         countLbl.Text = "Showing " .. math.min(#filtered, cap) .. " of " .. #filtered
         local lim = math.min(#filtered, cap)
         for i = 1, lim do
@@ -817,11 +821,16 @@ end
 local overviewUpdater = nil
 local spyRefresh = nil
 
+task.spawn(function()
+    local ok, prod = pcall(function() return Marketplace:GetProductInfo(game.PlaceId) end)
+    if ok and prod and prod.Name then productName = prod.Name end
+end)
+
 if OverviewTab then
     local gb = OverviewTab:CreateGroupbox({ Name = "Scan Summary" })
 
     local info = Instance.new("Frame")
-    info.Size = UDim2.new(1, -8, 0, 240)
+    info.Size = UDim2.new(1, -8, 0, 260)
     info.LayoutOrder = 50
     info.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
     info.BorderSizePixel = 0
@@ -841,17 +850,13 @@ if OverviewTab then
     lbl.Parent = info
 
     overviewUpdater = function()
-        local gameName = "?"
-        pcall(function()
-            local ok, prod = pcall(function() return Marketplace:GetProductInfo(game.PlaceId) end)
-            if ok and prod and prod.Name then gameName = prod.Name end
-        end)
         local lines = {
             "Place ID: " .. tostring(game.PlaceId),
             "Job ID: " .. tostring(game.JobId),
-            "Game: " .. gameName,
+            "Game: " .. (productName or "?"),
             "LocalPlayer: " .. LP.Name .. " (" .. tostring(LP.UserId) .. ")",
             "Scan Time: " .. string.format("%.3f s", D.scanTime),
+            "State: " .. (D.scanning and ("Scanning (" .. tostring(D.processed) .. ")") or "Idle"),
             "",
             "Remotes: " .. #D.remotes,
             "Functions: " .. #D.functions,
@@ -874,14 +879,27 @@ if OverviewTab then
     local cont = extractContainer(gb)
     if cont then info.Parent = cont end
 
+    gb:CreateToggle({
+        Name = "Scan Attributes on Parts",
+        Desc = "Slow on large maps",
+        Flag = "partAttrs",
+        CurrentValue = S.partAttrs,
+        Callback = function(v)
+            S.partAttrs = v
+            pcall(saveConfig)
+        end,
+    })
+
     gb:CreateButton({
         Name = "Re-scan",
         Desc = "Run full scan again",
         Callback = function()
-            scanAll()
-            if overviewUpdater then pcall(overviewUpdater) end
-            for _, r in ipairs(listRefreshers) do pcall(r) end
-            notify({ Title = "Scan", Content = "Complete in " .. string.format("%.3f", D.scanTime) .. "s", Type = "success", Duration = 6 })
+            if D.scanning then
+                notify({ Title = "Scan", Content = "Already scanning", Type = "warning" })
+                return
+            end
+            notify({ Title = "Scan", Content = "Scanning...", Type = "info" })
+            scanAllAsync()
         end,
     })
 
@@ -1055,7 +1073,7 @@ if LabTab then
         Desc = "Remove all captured calls",
         Callback = function()
             table.clear(spyLog)
-            if spyRefresh then pcall(spyRefresh) end
+            spyDirty = true
             notify({ Title = "Spy", Content = "Cleared", Type = "success" })
         end,
     })
@@ -1069,7 +1087,7 @@ if LabTab then
             notify({ Title = "Spy", Content = #lines .. " entries copied", Type = "success" })
         end,
     })
-    spyRefresh = makeList(SpyBox, function() return spyLog end, fmtSpy, "Filter captured calls", 200)
+    spyRefresh = makeList(SpyBox, function() return spyLog end, fmtSpy, "Filter captured calls", 200, 120)
 
     local TesterBox = LabTab:CreateGroupbox({ Name = "Remote Tester" })
     TesterBox:CreateInput({
@@ -1167,38 +1185,50 @@ if LabTab then
     })
 end
 
-setLoop("scanLoop", true, RunService.Heartbeat, function()
-    if tick() - (S._lastRefresh or 0) < 1.5 then return end
-    S._lastRefresh = tick()
+table.insert(scanDoneCallbacks, function()
     if overviewUpdater then pcall(overviewUpdater) end
-    if spyRefresh and #spyLog > 0 then pcall(spyRefresh) end
+    for _, r in ipairs(listRefreshers) do pcall(r) end
+    notify({ Title = "APEX SCANNER", Content = "Scan complete in " .. string.format("%.3f", D.scanTime) .. "s  |  " .. #D.remotes .. " RE  |  " .. #D.functions .. " RF  |  " .. #D.vulns .. " vulns", Type = "success", Duration = 8 })
 end)
 
-addConn(Players.PlayerAdded:Connect(function()
-    task.delay(0.6, function()
-        pcall(scanAll)
-        if overviewUpdater then pcall(overviewUpdater) end
-        for _, r in ipairs(listRefreshers) do pcall(r) end
+setLoop("uiLoop", true, RunService.Heartbeat, function()
+    if os.clock() - (S._lastUi or 0) < 0.7 then return end
+    S._lastUi = os.clock()
+    if overviewUpdater then pcall(overviewUpdater) end
+    if spyDirty and spyRefresh then
+        spyDirty = false
+        pcall(spyRefresh)
+    end
+end)
+
+local lastPlayerScan = 0
+local function schedulePlayerRescan()
+    if not S.autoRescan then return end
+    local now = os.clock()
+    if now - lastPlayerScan < 3 then return end
+    lastPlayerScan = now
+    if D.scanning then return end
+    task.delay(0.5, function()
+        if not D.scanning then scanAllAsync() end
     end)
+end
+
+addConn(Players.PlayerAdded:Connect(function()
+    schedulePlayerRescan()
 end))
 
 addConn(Players.PlayerRemoving:Connect(function()
-    task.delay(0.6, function()
-        pcall(scanAll)
-        if overviewUpdater then pcall(overviewUpdater) end
-        for _, r in ipairs(listRefreshers) do pcall(r) end
-    end)
+    schedulePlayerRescan()
 end))
 
 task.spawn(function()
-    task.wait(2)
-    if S.autoRescan then
-        pcall(scanAll)
-        if overviewUpdater then pcall(overviewUpdater) end
-        for _, r in ipairs(listRefreshers) do pcall(r) end
-    end
+    task.wait(1)
     if S.spyOnStart then
-        pcall(startSpy)
+        local ok = startSpy()
+        if not ok then
+            S.spyOnStart = false
+            pcall(saveConfig)
+        end
     end
 end)
 
@@ -1217,4 +1247,5 @@ _G.ApexScanner_Cleanup = function()
     _G.ApexScanner_Cleanup = nil
 end
 
-notify({ Title = "APEX SCANNER", Content = "Scan complete in " .. string.format("%.3f", D.scanTime) .. "s  |  " .. #D.remotes .. " RE  |  " .. #D.functions .. " RF  |  " .. #D.vulns .. " vulns", Type = "success", Duration = 8 })
+notify({ Title = "APEX SCANNER", Content = "Starting scan...", Type = "info", Duration = 4 })
+scanAllAsync()

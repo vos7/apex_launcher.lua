@@ -1,102 +1,16 @@
 if _G.ApexScanner_Cleanup then pcall(_G.ApexScanner_Cleanup) end
 
-local function getExecutorHttp()
-    local env = (type(getgenv) == "function" and getgenv()) or _G
-    if type(env.request) == "function" then return env.request end
-    if type(env.http_request) == "function" then return env.http_request end
-    if type(env.syn) == "table" and type(env.syn.request) == "function" then return env.syn.request end
-    if type(env.http) == "table" and type(env.http.request) == "function" then return env.http.request end
-    if type(env.request) == "function" then return env.request end
-    if type(env.HttpGet) == "function" then return nil end
-    return nil
-end
-
-local function safeHttpGet(url)
-    local ok, body = pcall(function()
-        if type(game.HttpGet) == "function" then
-            return game:HttpGet(url)
-        end
-    end)
-    if ok and type(body) == "string" and #body > 0 then return body end
-
-    local req = getExecutorHttp()
-    if req then
-        local ok2, res = pcall(function()
-            return req({ Url = url, Method = "GET" })
-        end)
-        if ok2 and type(res) == "table" and type(res.Body) == "string" and #res.Body > 0 then
-            return res.Body
-        end
-    end
-
-    if type(http_request) == "function" then
-        local ok3, res = pcall(function()
-            return http_request({ Url = url, Method = "GET" })
-        end)
-        if ok3 and type(res) == "table" and type(res.Body) == "string" and #res.Body > 0 then
-            return res.Body
-        end
-    end
-
-    if type(request) == "function" then
-        local ok4, res = pcall(function()
-            return request({ Url = url, Method = "GET" })
-        end)
-        if ok4 and type(res) == "table" and type(res.Body) == "string" and #res.Body > 0 then
-            return res.Body
-        end
-    end
-
-    return nil
-end
-
-local function safeLoadstring(src)
-    if type(loadstring) == "function" then
-        local ok, fn = pcall(loadstring, src)
-        if ok and type(fn) == "function" then return fn end
-    end
-    if type(load) == "function" then
-        local ok, fn = pcall(load, src)
-        if ok and type(fn) == "function" then return fn end
-    end
-    local env = (type(getgenv) == "function" and getgenv()) or _G
-    if type(env.loadstring) == "function" then
-        local ok, fn = pcall(env.loadstring, src)
-        if ok and type(fn) == "function" then return fn end
-    end
-    return nil
-end
-
 local Airflow
 do
     local urls = {
         "https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau",
         "https://raw.githubusercontent.com/PookiePepelsss/Airflow-UI/refs/heads/main/Source.luau",
     }
-    local lastErr = "unknown"
     for _, u in ipairs(urls) do
-        local src = safeHttpGet(u)
-        if src then
-            local fn = safeLoadstring(src)
-            if fn then
-                local ok, lib = pcall(fn)
-                if ok and type(lib) == "table" and type(lib.CreateWindow) == "function" then
-                    Airflow = lib
-                    break
-                else
-                    lastErr = "Airflow load failed: " .. tostring(lib)
-                end
-            else
-                lastErr = "loadstring returned nil"
-            end
-        else
-            lastErr = "HttpGet returned nil (no HTTP function available)"
-        end
+        local ok, lib = pcall(function() return loadstring(game:HttpGet(u))() end)
+        if ok and type(lib) == "table" and type(lib.CreateWindow) == "function" then Airflow = lib break end
     end
-    if not Airflow then
-        warn("[APEX SCANNER] " .. lastErr)
-        error("Airflow load failed: " .. lastErr)
-    end
+    if not Airflow then error("Airflow load failed") end
 end
 
 local Players = game:GetService("Players")
@@ -111,7 +25,6 @@ local Lighting = game:GetService("Lighting")
 local Marketplace = game:GetService("MarketplaceService")
 local HttpService = game:GetService("HttpService")
 local RunService = game:GetService("RunService")
-local UIS = game:GetService("UserInputService")
 local LP = Players.LocalPlayer
 
 local CONFIG_FILE = "ApexBH_Settings.json"
@@ -144,6 +57,57 @@ local testerResult = ""
 
 local conns = {}
 local loops = {}
+
+local _fbGui = nil
+local _fbScroll = nil
+
+local function ensureFallback()
+    if _fbGui and _fbGui.Parent and _fbScroll and _fbScroll.Parent then
+        return _fbScroll
+    end
+    local sg = Instance.new("ScreenGui")
+    sg.Name = "ApexScannerData"
+    sg.ResetOnSpawn = false
+    sg.DisplayOrder = 999
+    sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+    local pg = nil
+    pcall(function() pg = LP:FindFirstChild("PlayerGui") end)
+    if not pg then
+        pcall(function() pg = game:GetService("CoreGui") end)
+    end
+    if not pg then return nil end
+
+    sg.Parent = pg
+
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(0, 450, 1, -30)
+    scroll.Position = UDim2.new(1, -460, 0, 20)
+    scroll.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 5
+    scroll.ScrollBarImageColor3 = Color3.fromRGB(80, 110, 210)
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    local sc = Instance.new("UICorner")
+    sc.CornerRadius = UDim.new(0, 8)
+    sc.Parent = scroll
+    local ss = Instance.new("UIStroke")
+    ss.Color = Color3.fromRGB(60, 80, 140)
+    ss.Thickness = 1
+    ss.Transparency = 0.4
+    ss.Parent = scroll
+    scroll.Parent = sg
+
+    local ll = Instance.new("UIListLayout")
+    ll.Padding = UDim.new(0, 8)
+    ll.SortOrder = Enum.SortOrder.LayoutOrder
+    ll.Parent = scroll
+
+    _fbGui = sg
+    _fbScroll = scroll
+    return scroll
+end
 
 local function addConn(c) table.insert(conns, c) return c end
 local function setLoop(n, on, ev, fn)
@@ -608,123 +572,6 @@ local function parseArgs(text)
     return args
 end
 
-local _fbGui = nil
-local _fbScroll = nil
-local _fbCount = 0
-
-local function makeDraggable(frame, handle)
-    local dragging = false
-    local dragInput = nil
-    local dragStart = nil
-    local startPos = nil
-    handle.InputBegan:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            dragStart = input.Position
-            startPos = frame.Position
-            input.Changed:Connect(function()
-                if input.UserInputState == Enum.UserInputState.End then
-                    dragging = false
-                end
-            end)
-        end
-    end)
-    handle.InputChanged:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
-            dragInput = input
-        end
-    end)
-    addConn(UIS.InputChanged:Connect(function(input)
-        if dragging and input == dragInput then
-            local delta = input.Position - dragStart
-            frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-        end
-    end))
-end
-
-local function ensureFallback()
-    if _fbGui and _fbGui.Parent and _fbScroll and _fbScroll.Parent then return _fbScroll end
-    local sg = Instance.new("ScreenGui")
-    sg.Name = "ApexScannerData"
-    sg.ResetOnSpawn = false
-    sg.DisplayOrder = 200
-    sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    local pg = LP:FindFirstChild("PlayerGui") or game:GetService("CoreGui")
-    sg.Parent = pg
-
-    local scroll = Instance.new("ScrollingFrame")
-    scroll.Size = UDim2.new(0, 460, 1, -30)
-    scroll.Position = UDim2.new(1, -470, 0, 20)
-    scroll.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
-    scroll.BorderSizePixel = 0
-    scroll.ScrollBarThickness = 5
-    scroll.ScrollBarImageColor3 = Color3.fromRGB(80, 110, 210)
-    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    local sc = Instance.new("UICorner") sc.CornerRadius = UDim.new(0, 8) sc.Parent = scroll
-    local ss = Instance.new("UIStroke") ss.Color = Color3.fromRGB(60, 80, 140) ss.Thickness = 1 ss.Transparency = 0.4 ss.Parent = scroll
-    scroll.Parent = sg
-
-    local ll = Instance.new("UIListLayout")
-    ll.Padding = UDim.new(0, 8)
-    ll.SortOrder = Enum.SortOrder.LayoutOrder
-    ll.Parent = scroll
-
-    local header = Instance.new("Frame")
-    header.Size = UDim2.new(1, -16, 0, 28)
-    header.BackgroundColor3 = Color3.fromRGB(28, 30, 46)
-    header.BorderSizePixel = 0
-    header.LayoutOrder = -1
-    header.Parent = scroll
-    local hc = Instance.new("UICorner") hc.CornerRadius = UDim.new(0, 6) hc.Parent = header
-
-    local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, -80, 1, 0)
-    title.Position = UDim2.new(0, 8, 0, 0)
-    title.BackgroundTransparency = 1
-    title.Text = "APEX DATA PANELS"
-    title.TextColor3 = Color3.fromRGB(180, 200, 255)
-    title.Font = Enum.Font.GothamBold
-    title.TextSize = 12
-    title.TextXAlignment = Enum.TextXAlignment.Left
-    title.Parent = header
-
-    local closeBtn = Instance.new("TextButton")
-    closeBtn.Size = UDim2.new(0, 60, 1, -6)
-    closeBtn.Position = UDim2.new(1, -66, 0, 3)
-    closeBtn.BackgroundColor3 = Color3.fromRGB(120, 40, 60)
-    closeBtn.BorderSizePixel = 0
-    closeBtn.Text = "HIDE"
-    closeBtn.TextColor3 = Color3.fromRGB(255, 220, 220)
-    closeBtn.Font = Enum.Font.GothamBold
-    closeBtn.TextSize = 11
-    closeBtn.Parent = header
-    local cbc = Instance.new("UICorner") cbc.CornerRadius = UDim.new(0, 4) cbc.Parent = closeBtn
-    closeBtn.MouseButton1Click:Connect(function()
-        sg.Enabled = false
-    end)
-
-    _fbGui = sg
-    _fbScroll = scroll
-    return scroll
-end
-
-local function attachOrFallback(frame, groupbox, height)
-    local cont = extractContainer(groupbox)
-    if cont then
-        frame.Parent = cont
-        return
-    end
-    local fb = ensureFallback()
-    if fb then
-        _fbCount = _fbCount + 1
-        frame.Size = UDim2.new(1, -16, 0, height or 340)
-        frame.LayoutOrder = _fbCount
-        frame.ZIndex = 2
-        frame.Parent = fb
-    end
-end
-
 pcall(function() if type(Airflow.PreloadIcons) == "function" then Airflow:PreloadIcons() end end)
 
 local Window = Airflow:CreateWindow({
@@ -758,56 +605,50 @@ local function findContainerByInstance(inst)
     if typeof(inst) ~= "Instance" then return nil end
     local ok, list = pcall(function() return inst:FindFirstChildWhichIsA("UIListLayout", true) end)
     if ok and list and list.Parent then return list.Parent end
-    local okG, grid = pcall(function() return inst:FindFirstChildWhichIsA("UIGridLayout", true) end)
-    if okG and grid and grid.Parent then return grid.Parent end
     local ok2, sf = pcall(function() return inst:FindFirstChildWhichIsA("ScrollingFrame", true) end)
     if ok2 and sf then return sf end
     if inst:IsA("Frame") or inst:IsA("ScrollingFrame") or inst:IsA("CanvasGroup") then return inst end
     return nil
 end
 
-function extractContainer(gb)
+local function extractContainer(gb)
     if not gb then return nil end
-    local fields = {
-        "Frame", "Container", "Content", "Body", "UIElements", "Main", "MainFrame",
-        "Groupbox", "GroupFrame", "Inner", "Box", "Page", "List", "Scroll", "Element",
-        "Elements", "Object", "Instance", "Gui", "GuiObject", "Root", "Holder", "Panel", "Child", "Parent",
-        "_frame", "_container", "_content",
-    }
-    for _, f in ipairs(fields) do
-        local okF, v = pcall(function() return gb[f] end)
-        if okF and v then
-            if typeof(v) == "Instance" then
+    local ok, res = pcall(function()
+        if typeof(gb) == "Instance" then
+            local c = findContainerByInstance(gb)
+            if c then return c end
+        end
+        local fields = {
+            "Frame", "Container", "Content", "Body", "UIElements", "Main", "MainFrame",
+            "Groupbox", "GroupFrame", "Inner", "Box", "Page", "List", "Scroll", "Element",
+            "Elements", "Object", "Instance", "Gui", "GuiObject", "Root", "Holder", "Panel", "Child"
+        }
+        for _, f in ipairs(fields) do
+            local okF, v = pcall(function() return gb[f] end)
+            if okF and v then
                 local c = findContainerByInstance(v)
                 if c then return c end
-            elseif type(v) == "table" then
-                for _, sub in ipairs({"Instance", "Frame", "Container", "Object", "Element"}) do
-                    local okS, sv = pcall(function() return v[sub] end)
-                    if okS and typeof(sv) == "Instance" then
-                        local c = findContainerByInstance(sv)
-                        if c then return c end
-                    end
-                end
             end
         end
-    end
+        return nil
+    end)
+    if ok and res then return res end
 
     local probeName = "APEX_PROBE_" .. tostring(math.random(100000, 999999))
-    local probeDesc = "APEX_DESC_" .. tostring(math.random(100000, 999999))
     local probeObj = nil
     pcall(function()
         probeObj = gb:CreateButton({
             Name = probeName,
-            Desc = probeDesc,
+            Desc = "probe",
             Callback = function() end,
         })
     end)
-    task.wait(0.25)
+    task.wait(0.05)
 
     local function getInstFromProbe(o)
         if typeof(o) == "Instance" then return o end
         if type(o) == "table" then
-            for _, k in ipairs({ "Instance", "Frame", "Button", "Object", "Element", "Gui", "Root", "Row", "Item" }) do
+            for _, k in ipairs({ "Instance", "Frame", "Button", "Object", "Element", "Gui", "Root" }) do
                 local okK, v = pcall(function() return o[k] end)
                 if okK and typeof(v) == "Instance" then return v end
             end
@@ -819,7 +660,7 @@ function extractContainer(gb)
     if row then
         local cur = row
         local container = nil
-        for _ = 1, 12 do
+        for _ = 1, 8 do
             local p = cur.Parent
             if not p then break end
             if p:FindFirstChildOfClass("UIListLayout") or p:FindFirstChildOfClass("UIGridLayout") or p:IsA("ScrollingFrame") then
@@ -828,7 +669,7 @@ function extractContainer(gb)
             end
             cur = p
         end
-        if not container and row.Parent and (row.Parent:IsA("Frame") or row.Parent:IsA("ScrollingFrame") or row.Parent:IsA("CanvasGroup")) then
+        if not container and row.Parent and (row.Parent:IsA("Frame") or row.Parent:IsA("ScrollingFrame")) then
             container = row.Parent
         end
         local destroyTarget = row
@@ -841,7 +682,6 @@ function extractContainer(gb)
         if container then return container end
     end
 
-    task.wait(0.15)
     local roots = {}
     local pg = LP:FindFirstChild("PlayerGui")
     if pg then table.insert(roots, pg) end
@@ -853,12 +693,10 @@ function extractContainer(gb)
         local okD, desc = pcall(function() return r:GetDescendants() end)
         if okD and desc then
             for _, d in ipairs(desc) do
-                local txt = nil
-                pcall(function() txt = d.Text end)
-                if txt == probeName or txt == probeDesc then
+                if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text == probeName then
                     local cur = d
                     local container = nil
-                    for _ = 1, 12 do
+                    for _ = 1, 8 do
                         local p = cur.Parent
                         if not p then break end
                         if p:FindFirstChildOfClass("UIListLayout") or p:FindFirstChildOfClass("UIGridLayout") or p:IsA("ScrollingFrame") then
@@ -1004,8 +842,17 @@ local function makeList(groupbox, itemsRef, formatter, placeholder, height, maxR
         end,
     })
 
-    task.wait(0.1)
-    attachOrFallback(holder, groupbox, height or 340)
+    task.wait(0.08)
+    local cont = extractContainer(groupbox)
+    if cont then
+        holder.Parent = cont
+    else
+        local fb = ensureFallback()
+        if fb then
+            holder.Size = UDim2.new(1, -16, 0, height or 340)
+            holder.Parent = fb
+        end
+    end
 
     pcall(render)
     table.insert(listRefreshers, render)
@@ -1170,8 +1017,17 @@ if OverviewTab then
     end
 
     overviewUpdater()
-    task.wait(0.1)
-    attachOrFallback(info, gb, 260)
+    task.wait(0.08)
+    local cont = extractContainer(gb)
+    if cont then
+        info.Parent = cont
+    else
+        local fb = ensureFallback()
+        if fb then
+            info.Size = UDim2.new(1, -16, 0, 260)
+            info.Parent = fb
+        end
+    end
 
     gb:CreateToggle({
         Name = "Scan Attributes on Parts",
@@ -1194,16 +1050,6 @@ if OverviewTab then
             end
             notify({ Title = "Scan", Content = "Scanning...", Type = "info" })
             scanAllAsync()
-        end,
-    })
-
-    gb:CreateButton({
-        Name = "Show Data Panel",
-        Desc = "Bring back the floating data panel",
-        Callback = function()
-            local fb = ensureFallback()
-            if _fbGui then _fbGui.Enabled = true end
-            notify({ Title = "Panel", Content = "Data panel visible", Type = "success" })
         end,
     })
 
@@ -1425,8 +1271,17 @@ if LabTab then
     resultLbl.TextXAlignment = Enum.TextXAlignment.Left
     resultLbl.Text = "Result: -"
     local rlc = Instance.new("UICorner") rlc.CornerRadius = UDim.new(0, 6) rlc.Parent = resultLbl
-    task.wait(0.1)
-    attachOrFallback(resultLbl, TesterBox, 50)
+    task.wait(0.08)
+    local tcont = extractContainer(TesterBox)
+    if tcont then
+        resultLbl.Parent = tcont
+    else
+        local fb = ensureFallback()
+        if fb then
+            resultLbl.Size = UDim2.new(1, -16, 0, 50)
+            resultLbl.Parent = fb
+        end
+    end
 
     local function runTester(mode)
         local path = S.testerPath or ""

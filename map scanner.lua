@@ -1,4 +1,3 @@
-
 if _G.ApexScanner_Cleanup then pcall(_G.ApexScanner_Cleanup) end
 
 local Airflow
@@ -551,35 +550,119 @@ local PlayersTab = safeTab("Players", "users")
 local VulnTab = safeTab("Vulnerabilities", "bug")
 local LabTab = safeTab("Remote Lab", "terminal")
 
+local function findContainerByInstance(inst)
+    if typeof(inst) ~= "Instance" then return nil end
+    local ok, list = pcall(function() return inst:FindFirstChildWhichIsA("UIListLayout", true) end)
+    if ok and list and list.Parent then return list.Parent end
+    local ok2, sf = pcall(function() return inst:FindFirstChildWhichIsA("ScrollingFrame", true) end)
+    if ok2 and sf then return sf end
+    if inst:IsA("Frame") or inst:IsA("ScrollingFrame") or inst:IsA("CanvasGroup") then return inst end
+    return nil
+end
+
 local function extractContainer(gb)
-    if type(gb) ~= "table" then return nil end
-    local candidates = {}
-    for _, v in pairs(gb) do
-        if typeof(v) == "Instance" and (v:IsA("Frame") or v:IsA("ScrollingFrame") or v:IsA("CanvasGroup")) then
-            table.insert(candidates, v)
+    if not gb then return nil end
+    local ok, res = pcall(function()
+        if typeof(gb) == "Instance" then
+            local c = findContainerByInstance(gb)
+            if c then return c end
         end
+        local fields = {
+            "Frame", "Container", "Content", "Body", "UIElements", "Main", "MainFrame",
+            "Groupbox", "GroupFrame", "Inner", "Box", "Page", "List", "Scroll", "Element",
+            "Elements", "Object", "Instance", "Gui", "GuiObject", "Root", "Holder", "Panel", "Child"
+        }
+        for _, f in ipairs(fields) do
+            local okF, v = pcall(function() return gb[f] end)
+            if okF and v then
+                local c = findContainerByInstance(v)
+                if c then return c end
+            end
+        end
+        return nil
+    end)
+    if ok and res then return res end
+
+    local probeName = "APEX_PROBE_" .. tostring(math.random(100000, 999999))
+    local probeObj = nil
+    pcall(function()
+        probeObj = gb:CreateButton({
+            Name = probeName,
+            Desc = "probe",
+            Callback = function() end,
+        })
+    end)
+    task.wait(0.05)
+
+    local function getInstFromProbe(o)
+        if typeof(o) == "Instance" then return o end
+        if type(o) == "table" then
+            for _, k in ipairs({ "Instance", "Frame", "Button", "Object", "Element", "Gui", "Root" }) do
+                local okK, v = pcall(function() return o[k] end)
+                if okK and typeof(v) == "Instance" then return v end
+            end
+        end
+        return nil
     end
-    local mt = getmetatable(gb)
-    if mt then
-        if type(mt.__index) == "table" then
-            for _, v in pairs(mt.__index) do
-                if typeof(v) == "Instance" and (v:IsA("Frame") or v:IsA("ScrollingFrame") or v:IsA("CanvasGroup")) then
-                    table.insert(candidates, v)
+
+    local row = getInstFromProbe(probeObj)
+    if row then
+        local cur = row
+        local container = nil
+        for _ = 1, 8 do
+            local p = cur.Parent
+            if not p then break end
+            if p:FindFirstChildOfClass("UIListLayout") or p:FindFirstChildOfClass("UIGridLayout") or p:IsA("ScrollingFrame") then
+                container = p
+                break
+            end
+            cur = p
+        end
+        if not container and row.Parent and (row.Parent:IsA("Frame") or row.Parent:IsA("ScrollingFrame")) then
+            container = row.Parent
+        end
+        local destroyTarget = row
+        if container then
+            local c = row
+            while c and c.Parent and c.Parent ~= container do c = c.Parent end
+            if c and c.Parent == container then destroyTarget = c end
+        end
+        pcall(function() destroyTarget:Destroy() end)
+        if container then return container end
+    end
+
+    local roots = {}
+    local pg = LP:FindFirstChild("PlayerGui")
+    if pg then table.insert(roots, pg) end
+    local cg
+    pcall(function() cg = game:GetService("CoreGui") end)
+    if cg then table.insert(roots, cg) end
+
+    for _, r in ipairs(roots) do
+        local okD, desc = pcall(function() return r:GetDescendants() end)
+        if okD and desc then
+            for _, d in ipairs(desc) do
+                if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text == probeName then
+                    local cur = d
+                    local container = nil
+                    for _ = 1, 8 do
+                        local p = cur.Parent
+                        if not p then break end
+                        if p:FindFirstChildOfClass("UIListLayout") or p:FindFirstChildOfClass("UIGridLayout") or p:IsA("ScrollingFrame") then
+                            container = p
+                            break
+                        end
+                        cur = p
+                    end
+                    pcall(function()
+                        local destroyTarget = cur
+                        if destroyTarget and destroyTarget ~= container then destroyTarget:Destroy() end
+                    end)
+                    if container then return container end
                 end
             end
-        elseif typeof(mt.__index) == "Instance" then
-            table.insert(candidates, mt.__index)
         end
     end
-    for _, cand in ipairs(candidates) do
-        local list = cand:FindFirstChildWhichIsA("UIListLayout", true)
-        if list and list.Parent then return list.Parent end
-    end
-    for _, cand in ipairs(candidates) do
-        local sf = cand:FindFirstChildWhichIsA("ScrollingFrame", true)
-        if sf then return sf end
-    end
-    if #candidates > 0 then return candidates[1] end
     return nil
 end
 
@@ -589,7 +672,7 @@ local function makeList(groupbox, itemsRef, formatter, placeholder, height, maxR
     local searchText = ""
     local holder = Instance.new("Frame")
     holder.Size = UDim2.new(1, -8, 0, height or 340)
-    holder.LayoutOrder = 100
+    holder.LayoutOrder = -1
     holder.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
     holder.BorderSizePixel = 0
     local hc = Instance.new("UICorner") hc.CornerRadius = UDim.new(0, 8) hc.Parent = holder
@@ -708,7 +791,7 @@ local function makeList(groupbox, itemsRef, formatter, placeholder, height, maxR
         end,
     })
 
-    task.wait(0.1)
+    task.wait(0.08)
     local cont = extractContainer(groupbox)
     if cont then holder.Parent = cont end
 
@@ -831,7 +914,7 @@ if OverviewTab then
 
     local info = Instance.new("Frame")
     info.Size = UDim2.new(1, -8, 0, 260)
-    info.LayoutOrder = 50
+    info.LayoutOrder = -1
     info.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
     info.BorderSizePixel = 0
     local ic = Instance.new("UICorner") ic.CornerRadius = UDim.new(0, 8) ic.Parent = info
@@ -1111,6 +1194,7 @@ if LabTab then
 
     local resultLbl = Instance.new("TextLabel")
     resultLbl.Size = UDim2.new(1, -8, 0, 50)
+    resultLbl.LayoutOrder = -1
     resultLbl.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
     resultLbl.BorderSizePixel = 0
     resultLbl.TextColor3 = Color3.fromRGB(200, 220, 255)

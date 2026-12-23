@@ -1,5 +1,16 @@
 if _G.ApexScanner_Cleanup then pcall(_G.ApexScanner_Cleanup) end
 
+local function getExecutorHttp()
+    local env = (type(getgenv) == "function" and getgenv()) or _G
+    if type(env.request) == "function" then return env.request end
+    if type(env.http_request) == "function" then return env.http_request end
+    if type(env.syn) == "table" and type(env.syn.request) == "function" then return env.syn.request end
+    if type(env.http) == "table" and type(env.http.request) == "function" then return env.http.request end
+    if type(env.request) == "function" then return env.request end
+    if type(env.HttpGet) == "function" then return nil end
+    return nil
+end
+
 local function safeHttpGet(url)
     local ok, body = pcall(function()
         if type(game.HttpGet) == "function" then
@@ -7,24 +18,35 @@ local function safeHttpGet(url)
         end
     end)
     if ok and type(body) == "string" and #body > 0 then return body end
-    if type(syn) == "table" and type(syn.request) == "function" then
+
+    local req = getExecutorHttp()
+    if req then
         local ok2, res = pcall(function()
-            return syn.request({ Url = url, Method = "GET" })
+            return req({ Url = url, Method = "GET" })
         end)
-        if ok2 and type(res) == "table" and type(res.Body) == "string" then return res.Body end
+        if ok2 and type(res) == "table" and type(res.Body) == "string" and #res.Body > 0 then
+            return res.Body
+        end
     end
+
     if type(http_request) == "function" then
         local ok3, res = pcall(function()
             return http_request({ Url = url, Method = "GET" })
         end)
-        if ok3 and type(res) == "table" and type(res.Body) == "string" then return res.Body end
+        if ok3 and type(res) == "table" and type(res.Body) == "string" and #res.Body > 0 then
+            return res.Body
+        end
     end
+
     if type(request) == "function" then
         local ok4, res = pcall(function()
             return request({ Url = url, Method = "GET" })
         end)
-        if ok4 and type(res) == "table" and type(res.Body) == "string" then return res.Body end
+        if ok4 and type(res) == "table" and type(res.Body) == "string" and #res.Body > 0 then
+            return res.Body
+        end
     end
+
     return nil
 end
 
@@ -37,10 +59,11 @@ local function safeLoadstring(src)
         local ok, fn = pcall(load, src)
         if ok and type(fn) == "function" then return fn end
     end
-    local ok, fn = pcall(function()
-        return loadstring(src)
-    end)
-    if ok and type(fn) == "function" then return fn end
+    local env = (type(getgenv) == "function" and getgenv()) or _G
+    if type(env.loadstring) == "function" then
+        local ok, fn = pcall(env.loadstring, src)
+        if ok and type(fn) == "function" then return fn end
+    end
     return nil
 end
 
@@ -50,6 +73,7 @@ do
         "https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau",
         "https://raw.githubusercontent.com/PookiePepelsss/Airflow-UI/refs/heads/main/Source.luau",
     }
+    local lastErr = "unknown"
     for _, u in ipairs(urls) do
         local src = safeHttpGet(u)
         if src then
@@ -59,12 +83,19 @@ do
                 if ok and type(lib) == "table" and type(lib.CreateWindow) == "function" then
                     Airflow = lib
                     break
+                else
+                    lastErr = "Airflow load failed: " .. tostring(lib)
                 end
+            else
+                lastErr = "loadstring returned nil"
             end
+        else
+            lastErr = "HttpGet returned nil (no HTTP function available)"
         end
     end
     if not Airflow then
-        error("Airflow load failed: loadstring or HttpGet is nil. Check Delta executor settings (disable Anti-Scam / Disable Robux).")
+        warn("[APEX SCANNER] " .. lastErr)
+        error("Airflow load failed: " .. lastErr)
     end
 end
 

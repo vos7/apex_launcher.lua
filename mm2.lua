@@ -48,9 +48,10 @@ local S = {
     autoShoot = false,
     knifeAim = false, knifeAuto = false, knifeRange = 70, knifeMax = 250, knifePred = true,
     aura = false, auraR = 20, autoKill = false, killAll = false,
-    esp = false, chams = false, arrow = false, roleColor = true,
+    esp = false, espName = true, arrow = false, roleColor = true,
     espCache = {}, arrowBB = nil,
     coin = false, box = false, boxType = "Christmas2026Box",
+    farmMode = "Normal", farmRadius = 200, farmSpeed = 35, farmReturn = true,
     fly = false, flySpd = 100, flyVel = nil, flyGyro = nil,
     noclip = false, noclipConn = nil, noclipSaved = {},
     invis = false, invisHB = nil, invisReal = nil,
@@ -58,14 +59,14 @@ local S = {
     spin = false, spinTrack = nil, spinAngle = 0, spinMode = "Helicopter",
     aaOn = false, aaPower = 5, aaDir = "Random", savedVel = nil, savedDir = nil,
     antiFling = false, antiCoin = false, god = false,
-    infJump = false, speed = 16, jump = 50,
+    xray = false, infJump = false, speed = 16, jump = 50,
     conns = {}, loops = {}, tracked = {},
     hookInstalled = false, namecallInstalled = false,
     lastShot = 0, lastThrow = 0, lastSwing = 0,
     log = {}, roles = {}, myRole = "?", murderer = nil,
     octree = Octree and Octree.new() or nil,
     coinContainer = nil, touchedCoins = {}, posConns = {},
-    farmThread = nil, farmRunning = false,
+    farmThread = nil,
 }
 
 local function char() return LP.Character end
@@ -86,12 +87,24 @@ local function getPing()
     if ok and type(v) == "number" and v == v then return math.clamp(v / 1000, 0, 1) end
     return 0.08
 end
+local function isAlive() return LP:GetAttribute("Alive") == true end
+local function gameInProgress()
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v.Name == "Spawns" and v.Parent.Name ~= "Lobby" then return true end
+    end
+    return false
+end
+local function findMap()
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v.Name == "Spawns" and v.Parent.Name ~= "Lobby" then return v.Parent end
+    end
+end
 
 local RC = {
     Murderer = Color3.fromRGB(255, 50, 50),
     Sheriff = Color3.fromRGB(80, 150, 255),
     Hero = Color3.fromRGB(255, 215, 0),
-    Innocent = Color3.fromRGB(220, 220, 220),
+    Innocent = Color3.fromRGB(80, 255, 80),
     Dead = Color3.fromRGB(120, 120, 120),
 }
 local function rcol(r) return RC[r] or RC.Innocent end
@@ -112,8 +125,8 @@ end
 
 local function myRole()
     local c = char() local bp = LP:FindFirstChildOfClass("Backpack")
-    if findTool(c, "Knife", "knife") or findTool(bp, "Knife", "knife") then return "Murderer" end
-    if findTool(c, "Gun", "gun", "revolver") or findTool(bp, "Gun", "gun", "revolver") then return "Sheriff" end
+    if findTool(c, "Knife") or findTool(bp, "Knife") then return "Murderer" end
+    if findTool(c, "Gun", "revolver") or findTool(bp, "Gun", "revolver") then return "Sheriff" end
     return "Innocent"
 end
 
@@ -124,10 +137,10 @@ local function updateRoles()
         if p ~= LP then
             local bp = p:FindFirstChildOfClass("Backpack")
             local ch = p.Character
-            if findTool(bp, "Knife", "knife") or findTool(ch, "Knife", "knife") then
+            if findTool(bp, "Knife") or findTool(ch, "Knife") then
                 S.roles[p] = "Murderer"
                 S.murderer = p
-            elseif findTool(bp, "Gun", "gun", "revolver") or findTool(ch, "Gun", "gun", "revolver") then
+            elseif findTool(bp, "Gun", "revolver") or findTool(ch, "Gun", "revolver") then
                 S.roles[p] = "Sheriff"
             else
                 S.roles[p] = "Innocent"
@@ -444,14 +457,14 @@ end
 
 local function equipKnife()
     local c = char() if not c then return nil end
-    local k = findTool(c, "Knife", "knife")
+    local k = findTool(c, "Knife")
     if k then return k end
     local bp = LP:FindFirstChildOfClass("Backpack")
-    k = findTool(bp, "Knife", "knife")
+    k = findTool(bp, "Knife")
     if k and k:IsA("Tool") then
         local h = c:FindFirstChildOfClass("Humanoid")
         if h then pcall(function() h:EquipTool(k) end) end
-        return findTool(c, "Knife", "knife")
+        return findTool(c, "Knife")
     end
     return nil
 end
@@ -468,7 +481,7 @@ end
 
 local function findKnifeTarget()
     local c = char() local r = hrp() if not c or not r then return nil end
-    local k = findTool(c, "Knife", "knife")
+    local k = findTool(c, "Knife")
     local handle = k and k:FindFirstChild("Handle")
     local origin = handle and handle.Position or r.Position
     local best, bs, bp, bd
@@ -520,6 +533,10 @@ local function espRemove(p)
     end
 end
 
+local function removeAllEsp()
+    for p in pairs(S.espCache) do espRemove(p) end
+end
+
 local function espAdd(p)
     if p == LP then return end
     espRemove(p)
@@ -531,7 +548,7 @@ local function espAdd(p)
     local col = S.roleColor and rcol(role) or Color3.fromRGB(255, 80, 80)
     local items = {}
 
-    if S.chams then
+    if S.esp then
         local hl = Instance.new("Highlight")
         hl.FillColor, hl.OutlineColor = col, col
         hl.FillTransparency, hl.OutlineTransparency = 0.5, 0
@@ -541,45 +558,25 @@ local function espAdd(p)
         items.hl = hl
     end
 
-    if S.esp then
+    if S.espName then
         local bb = Instance.new("BillboardGui")
-        bb.Size = UDim2.new(0, 60, 0, 60)
+        bb.Size = UDim2.new(0, 150, 0, 20)
+        bb.StudsOffset = Vector3.new(0, 3, 0)
         bb.AlwaysOnTop = true
         bb.Adornee = head
         bb.Parent = CoreGui
-        table.insert(items, bb)
-        items.bb = bb
-
-        local function corner(pos, anchor)
-            local f = Instance.new("Frame")
-            f.BackgroundTransparency = 1
-            f.Size = UDim2.new(0, 12, 0, 12)
-            f.Position = pos
-            f.AnchorPoint = anchor
-            f.Parent = bb
-            local st = Instance.new("UIStroke")
-            st.Color = col
-            st.Thickness = 2
-            st.Parent = f
-            return f
-        end
-        local c1 = corner(UDim2.new(0, 0, 0, 0), Vector2.new(0, 0))
-        local c2 = corner(UDim2.new(1, 0, 0, 0), Vector2.new(1, 0))
-        local c3 = corner(UDim2.new(0, 0, 1, 0), Vector2.new(0, 1))
-        local c4 = corner(UDim2.new(1, 0, 1, 0), Vector2.new(1, 1))
-        items.corners = { c1, c2, c3, c4 }
-
         local nl = Instance.new("TextLabel")
-        nl.Size = UDim2.new(1, 0, 0, 16)
-        nl.Position = UDim2.new(0, 0, 0, -18)
+        nl.Size = UDim2.new(1, 0, 1, 0)
         nl.BackgroundTransparency = 1
         nl.Text = p.Name .. " | " .. role
         nl.TextColor3 = col
         nl.Font = Enum.Font.GothamBold
-        nl.TextSize = 10
+        nl.TextSize = 12
         nl.TextStrokeTransparency = 0.5
         nl.Parent = bb
+        table.insert(items, bb)
         items.nl = nl
+        items.bb = bb
     end
     S.espCache[p] = items
 end
@@ -594,12 +591,6 @@ local function espUpdate()
         local role = S.roles[p] or "Innocent"
         local col = S.roleColor and rcol(role) or Color3.fromRGB(255, 80, 80)
         if e.hl then e.hl.FillColor, e.hl.OutlineColor = col, col end
-        if e.corners then
-            for _, f in ipairs(e.corners) do
-                local st = f:FindFirstChildOfClass("UIStroke")
-                if st then st.Color = col end
-            end
-        end
         if e.nl then
             local mr = hrp()
             local d = mr and math.floor((root.Position - mr.Position).Magnitude) or 0
@@ -609,7 +600,7 @@ local function espUpdate()
     end
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LP and p.Character and not S.espCache[p] then
-            if S.esp or S.chams then espAdd(p) end
+            if S.esp or S.espName then espAdd(p) end
         end
     end
 end
@@ -714,7 +705,7 @@ local function moveToPositionSlowly(targetPos, duration)
 end
 
 local function stopFarm()
-    S.farmRunning = false
+    S.coin = false
     if S.farmThread then
         pcall(function() task.cancel(S.farmThread) end)
         S.farmThread = nil
@@ -726,40 +717,69 @@ local function stopFarm()
 end
 
 local function startFarm()
-    if S.farmRunning then return end
-    local map
-    for _, v in ipairs(workspace:GetDescendants()) do
-        if v.Name == "Spawns" and v.Parent.Name ~= "Lobby" then map = v.Parent break end
-    end
+    if S.farmThread then return end
+    if not gameInProgress() then log("Farm: no game in progress") return end
+    if not S.octree then log("Farm: Octree not loaded") return end
+    local map = findMap()
     if not map then log("Farm: map not found") return end
     S.coinContainer = map:FindFirstChild("CoinContainer")
     if not S.coinContainer then log("Farm: CoinContainer missing") return end
-    if not S.octree then log("Farm: Octree not loaded") return end
-    S.farmRunning = true
-    local waypoint = char() and char():GetPivot()
-    populateOctree()
     S.farmThread = task.spawn(function()
-        while S.farmRunning do
+        local isMurderer = S.myRole == "Murderer"
+        if S.farmMode == "Uninterrupted" then
+            local h = hum()
+            if h then pcall(function() h:ChangeState(Enum.HumanoidStateType.Dead) end) end
+            LP.CharacterAdded:Wait()
+            task.wait(1)
+            if not S.coin then S.farmThread = nil return end
+            if S.murderer and S.murderer.Character and char() then
+                char():PivotTo(S.murderer.Character:GetPivot())
+            end
+        elseif S.farmMode == "Murderer Only" then
+            if not isMurderer then log("Farm: not murderer") S.farmThread = nil S.coin = false return end
+        else
+            if not isAlive() and S.murderer and S.murderer.Character and char() then
+                char():PivotTo(S.murderer.Character:GetPivot())
+            end
+        end
+        if not S.coin then S.farmThread = nil return end
+        local waypoint = char() and char():GetPivot()
+        populateOctree()
+        while S.coin do
             local c = char()
             if not c or not c.PrimaryPart then task.wait(0.5) continue end
             if not S.octree then break end
-            local nearest = S.octree:GetNearest(c.PrimaryPart.Position, 200, 1)[1]
+            local nearest = S.octree:GetNearest(c.PrimaryPart.Position, S.farmRadius, 1)[1]
             if nearest then
                 local coin = nearest.Object
                 if coin and not isCoinTouched(coin) then
                     local dist = (c.PrimaryPart.Position - coin.Position).Magnitude
-                    moveToPositionSlowly(coin.Position, dist / 35)
+                    moveToPositionSlowly(coin.Position, dist / S.farmSpeed)
                     markCoinAsTouched(coin)
                     task.wait(0.2)
-                else
-                    task.wait(0.5)
+                else task.wait(0.5) end
+            else task.wait(1) end
+        end
+        if S.farmReturn and waypoint and char() then pcall(function() char():PivotTo(waypoint) end) end
+        S.farmThread = nil
+    end)
+end
+
+local function instantGrab()
+    local r = hrp() if not r then return end
+    local count = 0
+    for _, map in ipairs(workspace:GetChildren()) do
+        local cc = map:FindFirstChild("CoinContainer")
+        if cc then
+            for _, coin in ipairs(cc:GetChildren()) do
+                if coin:IsA("BasePart") then
+                    pcall(function() coin.CFrame = r.CFrame end)
+                    count = count + 1
                 end
-            else
-                task.wait(1)
             end
         end
-        if waypoint and char() then pcall(function() char():PivotTo(waypoint) end) end
-    end)
+    end
+    log("Grabbed " .. count .. " coins")
 end
 
 local function boxOpen()
@@ -768,6 +788,17 @@ local function boxOpen()
     local open = shop and shop:FindFirstChild("OpenCrate")
     if not open then return end
     pcall(function() open:InvokeServer(S.boxType, "MysteryBox", "SnowTokens2026") end)
+end
+
+local function bringGun()
+    local r = hrp() if not r then return end
+    local gun = workspace:FindFirstChild("GunDrop")
+    if gun and gun:IsA("BasePart") then
+        gun.CFrame = r.CFrame
+        log("Gun brought")
+    else
+        log("No GunDrop")
+    end
 end
 
 local function destroyFly()
@@ -1017,6 +1048,29 @@ local function toggleGod(on)
     else setLoop("god", false) end
 end
 
+local function toggleXray(on)
+    S.xray = on
+    if on then
+        setLoop("xray", true, RunService.Heartbeat, function()
+            if not S.xray then return end
+            for _, d in ipairs(workspace:GetDescendants()) do
+                if d:IsA("BasePart") and not d.Parent:FindFirstChildOfClass("Humanoid") then
+                    if d.LocalTransparencyModifier < 0.75 then
+                        d.LocalTransparencyModifier = 0.75
+                    end
+                end
+            end
+        end)
+    else
+        setLoop("xray", false)
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("BasePart") then
+                d.LocalTransparencyModifier = 0
+            end
+        end
+    end
+end
+
 local Window = Airflow:CreateWindow({
     Name = "APEX MM2",
     LoadingSubtitle = LP.Name,
@@ -1245,18 +1299,12 @@ local EBox = ESPTab:CreateGroupbox({ Name = "Player ESP", Side = "Left" })
 local CBox = ESPTab:CreateGroupbox({ Name = "Extras", Side = "Right" })
 
 EBox:CreateToggle({
-    Name = "ESP Box", Flag = "eb", CurrentValue = S.esp,
-    Callback = function(v)
-        S.esp = v
-        if not v then for p in pairs(S.espCache) do espRemove(p) end end
-    end,
+    Name = "ESP Highlight", Flag = "eb", CurrentValue = S.esp,
+    Callback = function(v) S.esp = v removeAllEsp() end,
 })
 EBox:CreateToggle({
-    Name = "Chams", Flag = "ch", CurrentValue = S.chams,
-    Callback = function(v)
-        S.chams = v
-        if not v then for p in pairs(S.espCache) do espRemove(p) end end
-    end,
+    Name = "ESP Name", Flag = "en", CurrentValue = S.espName,
+    Callback = function(v) S.espName = v removeAllEsp() end,
 })
 EBox:CreateToggle({
     Name = "Role Color", Flag = "rc", CurrentValue = S.roleColor,
@@ -1277,6 +1325,25 @@ FBox:CreateToggle({
         if v then startFarm() else stopFarm() end
     end,
 })
+FBox:CreateDropdown({
+    Name = "Mode",
+    Options = { "Normal", "Uninterrupted", "Murderer Only" },
+    Default = "Normal",
+    Callback = function(v) S.farmMode = v end,
+})
+FBox:CreateSlider({
+    Name = "Radius", Min = 50, Max = 500, Default = S.farmRadius,
+    Callback = function(v) S.farmRadius = v end,
+})
+FBox:CreateSlider({
+    Name = "Walk Speed", Min = 16, Max = 60, Default = S.farmSpeed,
+    Callback = function(v) S.farmSpeed = v end,
+})
+FBox:CreateToggle({
+    Name = "Return Point", Flag = "rp", CurrentValue = S.farmReturn,
+    Callback = function(v) S.farmReturn = v end,
+})
+FBox:CreateButton({ Name = "Instant Grab", Callback = instantGrab })
 
 BoxBox:CreateToggle({
     Name = "Auto Box Open", Flag = "bo", CurrentValue = S.box,
@@ -1406,7 +1473,12 @@ PBox:CreateToggle({
     Name = "Godmode", Flag = "gm", CurrentValue = S.god,
     Callback = function(v) toggleGod(v) end,
 })
+PBox:CreateToggle({
+    Name = "Xray", Flag = "xr", CurrentValue = S.xray,
+    Callback = function(v) toggleXray(v) end,
+})
 
+LBox:CreateButton({ Name = "Bring Gun", Callback = bringGun })
 LBox:CreateButton({
     Name = "Rejoin",
     Callback = function() pcall(function() TS:Teleport(game.PlaceId, LP) end) end,
@@ -1454,12 +1526,12 @@ addConn(LP.CharacterAdded:Connect(function()
 end))
 
 addConn(Players.DescendantAdded:Connect(function(d)
-    if d:IsA("Tool") and (d.Name == "Gun" or d.Name == "Knife") then
+    if d:IsA("Tool") and (d.Name == "Gun" or d.Name == "Knife" or d.Name == "Revolver") then
         task.delay(0.5, updateRoles)
     end
 end))
 addConn(Players.DescendantRemoving:Connect(function(d)
-    if d:IsA("Tool") and (d.Name == "Gun" or d.Name == "Knife") then
+    if d:IsA("Tool") and (d.Name == "Gun" or d.Name == "Knife" or d.Name == "Revolver") then
         task.delay(0.5, updateRoles)
     end
 end))
@@ -1486,16 +1558,15 @@ _G.ApexMM2_Cleanup = function()
     stopFovRenderer()
     S.aura = false S.autoKill = false S.killAll = false
     S.knifeAim = false S.knifeAuto = false
-    S.esp = false S.chams = false S.arrow = false
-    for p in pairs(S.espCache) do espRemove(p) end
+    S.esp = false S.espName = false S.arrow = false
+    removeAllEsp()
     if S.arrowBB then pcall(function() S.arrowBB:Destroy() end) S.arrowBB = nil end
     stopFarm()
     S.coin = false S.box = false
     toggleFly(false) toggleNoclip(false) toggleInvis(false) toggleBhop(false) toggleSpin(false)
     if S.spinTrack then pcall(function() S.spinTrack:Stop(0.2) end) end
-    S.antiFling = false S.antiCoin = false S.god = false
-    setLoop("antiFling", false) setLoop("antiCoin", false) setLoop("god", false)
-    setLoop("aa", false) S.aaOn = false
+    toggleAntiFling(false) toggleAntiCoin(false) toggleGod(false) toggleXray(false)
+    S.aaOn = false setLoop("aa", false)
     for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
     for _, c in pairs(S.loops) do pcall(function() c:Disconnect() end) end
     table.clear(S.conns) table.clear(S.loops)

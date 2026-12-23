@@ -212,7 +212,7 @@ local Window = Airflow:CreateWindow({
     Name = "APEX SCANNER",
     LoadingSubtitle = LP.Name .. " - " .. tostring(game.PlaceId),
     ToggleKey = Enum.KeyCode.RightShift,
-    Icon = "search",
+    Icon = "eye",
     Size = UDim2.fromOffset(900, 640),
 })
 

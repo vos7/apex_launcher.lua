@@ -21,6 +21,7 @@ local RS = game:GetService("ReplicatedStorage")
 local Stats = game:GetService("Stats")
 local VU = game:GetService("VirtualUser")
 local TS = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
 local LP = Players.LocalPlayer
 
 local HOST
@@ -40,6 +41,7 @@ end
 
 local S = {
     aim = false, aimPart = "Head", aimFov = 200, aimWall = true, aimPred = true,
+    aimPredMode = "Ping", aimPredValue = 5,
     aimFovCircle = false, fovStyle = "Glow", fovFill = false, fovFillStrength = 12,
     fovTransparency = 20, fovAnimated = true,
     fovColor = Color3.fromRGB(120, 220, 255),
@@ -48,10 +50,16 @@ local S = {
     autoShoot = false,
     knifeAim = false, knifeAuto = false, knifeRange = 70, knifeMax = 250, knifePred = true,
     aura = false, auraR = 20, autoKill = false, killAll = false,
-    esp = false, espName = true, arrow = false, roleColor = true,
+    esp = true, espName = false, arrow = false, roleColor = true,
     espCache = {}, arrowBB = nil,
     coin = false, box = false, boxType = "Christmas2026Box",
     farmMode = "Normal", farmRadius = 200, farmSpeed = 35, farmReturn = true,
+    coinMagnet = false, coinMagnetRange = 80,
+    hitbox = false, hitboxSize = 5, hitboxTrans = 0.7,
+    hitboxSaved = {},
+    autoDodge = false, dodgeRange = 40, dodgePower = 80,
+    antiGrief = false,
+    autoWin = false,
     fly = false, flySpd = 100, flyVel = nil, flyGyro = nil,
     noclip = false, noclipConn = nil, noclipSaved = {},
     invis = false, invisHB = nil, invisReal = nil,
@@ -67,6 +75,12 @@ local S = {
     octree = Octree and Octree.new() or nil,
     coinContainer = nil, touchedCoins = {}, posConns = {},
     farmThread = nil,
+    mapCache = nil, mapCacheT = 0,
+    botActive = false, botThread = nil,
+    route = nil, routeMap = nil, routeRecording = false, recSamples = {},
+    autoDodgeActive = false, dodgeThread = nil,
+    lastDodge = 0,
+    roundTimer = 0, lastRoundCheck = 0,
 }
 
 local function char() return LP.Character end
@@ -87,17 +101,30 @@ local function getPing()
     if ok and type(v) == "number" and v == v then return math.clamp(v / 1000, 0, 1) end
     return 0.08
 end
-local function isAlive() return LP:GetAttribute("Alive") == true end
-local function gameInProgress()
+
+local function getMap()
+    if S.mapCache and S.mapCache.Parent and (tick() - S.mapCacheT) < 3 then return S.mapCache end
+    S.mapCache = nil
+    S.mapCacheT = tick()
     for _, v in ipairs(workspace:GetDescendants()) do
-        if v.Name == "Spawns" and v.Parent.Name ~= "Lobby" then return true end
+        if v.Name == "Spawns" and v.Parent and v.Parent.Name ~= "Lobby" then
+            S.mapCache = v.Parent
+            return S.mapCache
+        end
     end
-    return false
+    local known = { "MilBase", "Hotel3", "Bank2", "BeachResort", "BioLab", "Factory", "Hospital3", "House2", "Mansion2", "Pier", "PoliceStation", "ResearchFacility", "Yacht" }
+    for _, m in ipairs(known) do
+        local found = workspace:FindFirstChild(m)
+        if found then S.mapCache = found return found end
+    end
 end
-local function findMap()
-    for _, v in ipairs(workspace:GetDescendants()) do
-        if v.Name == "Spawns" and v.Parent.Name ~= "Lobby" then return v.Parent end
-    end
+
+local function isInGame(p)
+    if not p or not p.Parent or not p.Character then return false end
+    local h = p.Character:FindFirstChildOfClass("Humanoid")
+    if not h or h.Health <= 0 then return false end
+    if p:GetAttribute("Alive") == false then return false end
+    return true
 end
 
 local RC = {
@@ -109,24 +136,27 @@ local RC = {
 }
 local function rcol(r) return RC[r] or RC.Innocent end
 
-local function findTool(c, ...)
+local KNIFE_NAMES = { "Knife", "MurdererKnife", "TheKnife" }
+local GUN_NAMES = { "Gun", "SheriffGun", "Revolver", "GoldGun" }
+
+local function findTool(c, names)
     if not c then return nil end
-    local names = {...}
     for _, t in ipairs(c:GetChildren()) do
         if t:IsA("Tool") then
             local ln = t.Name:lower()
             for _, n in ipairs(names) do
-                if ln:find(n) then return t end
+                if ln:find(n:lower(), 1, true) then return t end
             end
         end
     end
     return nil
 end
 
-local function myRole()
-    local c = char() local bp = LP:FindFirstChildOfClass("Backpack")
-    if findTool(c, "Knife") or findTool(bp, "Knife") then return "Murderer" end
-    if findTool(c, "Gun", "revolver") or findTool(bp, "Gun", "revolver") then return "Sheriff" end
+local function getRole(p)
+    local bp = p:FindFirstChildOfClass("Backpack")
+    local ch = p.Character
+    if findTool(bp, KNIFE_NAMES) or findTool(ch, KNIFE_NAMES) then return "Murderer" end
+    if findTool(bp, GUN_NAMES) or findTool(ch, GUN_NAMES) then return "Sheriff" end
     return "Innocent"
 end
 
@@ -135,20 +165,17 @@ local function updateRoles()
     S.murderer = nil
     for _, p in ipairs(Players:GetPlayers()) do
         if p ~= LP then
-            local bp = p:FindFirstChildOfClass("Backpack")
-            local ch = p.Character
-            if findTool(bp, "Knife") or findTool(ch, "Knife") then
-                S.roles[p] = "Murderer"
-                S.murderer = p
-            elseif findTool(bp, "Gun", "revolver") or findTool(ch, "Gun", "revolver") then
-                S.roles[p] = "Sheriff"
+            local h = p.Character and p.Character:FindFirstChildOfClass("Humanoid")
+            if h and h.Health <= 0 then
+                S.roles[p] = "Dead"
             else
-                S.roles[p] = "Innocent"
+                local r = getRole(p)
+                S.roles[p] = r
+                if r == "Murderer" then S.murderer = p end
             end
         end
     end
-    local r = myRole()
-    if r ~= "Innocent" then S.myRole = r end
+    S.myRole = getRole(LP)
 end
 
 local function getMurderer()
@@ -168,9 +195,8 @@ local function closest(maxD, filterFn)
     local mr = hrp() if not mr then return nil, math.huge end
     local best, bd = nil, maxD or math.huge
     for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LP and p.Character and S.roles[p] ~= "Dead" then
-            local h = p.Character:FindFirstChildOfClass("Humanoid")
-            if h and h.Health > 0 and (not filterFn or filterFn(p)) then
+        if p ~= LP and isInGame(p) then
+            if not filterFn or filterFn(p) then
                 local r = p.Character:FindFirstChild("HumanoidRootPart")
                 if r then
                     local d = (r.Position - mr.Position).Magnitude
@@ -191,13 +217,15 @@ end
 
 local function resolveAim()
     if not S.aim then return nil end
+    if S.myRole ~= "Sheriff" and S.myRole ~= "Hero" then return nil end
     local c = char() if not c or not c:FindFirstChild("Gun") then return nil end
-    local t = closest(S.aimFov / 10 * 3) if not t then return nil end
-    local part = aimPart(t) if not part then return nil end
+    local m = getMurderer()
+    if not m or not m.Character then return nil end
+    local part = aimPart(m) if not part then return nil end
     if S.aimWall then
         local params = RaycastParams.new()
         params.FilterType = Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances = { c, t.Character }
+        params.FilterDescendantsInstances = { c, m.Character }
         local head = c:FindFirstChild("Head")
         if head then
             local hit = workspace:Raycast(head.Position, part.Position - head.Position, params)
@@ -206,8 +234,17 @@ local function resolveAim()
     end
     local pos = part.Position
     if S.aimPred then
-        local root = t.Character:FindFirstChild("HumanoidRootPart")
-        if root then pos = pos + root.AssemblyLinearVelocity * (getPing() + 0.05) end
+        local root = m.Character:FindFirstChild("HumanoidRootPart")
+        if root then
+            local vel = root.AssemblyLinearVelocity
+            local factor
+            if S.aimPredMode == "Speed" then
+                factor = (vel.Magnitude / 100) * (S.aimPredValue / 10)
+            else
+                factor = (getPing() + 0.05) * (S.aimPredValue / 5)
+            end
+            pos = pos + vel * factor
+        end
     end
     return pos
 end
@@ -275,19 +312,19 @@ local function fireGun()
     if not shoot or not shoot:IsA("RemoteEvent") then return false end
     local root = hrp() local head = c:FindFirstChild("Head") or root
     if not root or not head then return false end
-    local t = closest(S.aimFov / 10 * 3)
-    local pos
-    if t and t.Character then
-        local p = aimPart(t)
-        if p then
-            pos = p.Position
-            if S.aimPred then
-                local tr = t.Character:FindFirstChild("HumanoidRootPart")
-                if tr then pos = pos + tr.AssemblyLinearVelocity * (getPing() + 0.05) end
-            end
+    local m = getMurderer()
+    if not m or not m.Character then return false end
+    local p = aimPart(m)
+    if not p then return false end
+    local pos = p.Position
+    if S.aimPred then
+        local tr = m.Character:FindFirstChild("HumanoidRootPart")
+        if tr then
+            local vel = tr.AssemblyLinearVelocity
+            local factor = S.aimPredMode == "Speed" and (vel.Magnitude / 100) * (S.aimPredValue / 10) or (getPing() + 0.05) * (S.aimPredValue / 5)
+            pos = pos + vel * factor
         end
     end
-    if not pos then pos = head.Position + head.CFrame.LookVector * 500 end
     pcall(function() shoot:FireServer(CFrame.new(head.Position, pos), CFrame.new(pos)) end)
     return true
 end
@@ -439,8 +476,14 @@ local function startFovRenderer()
         if not S.fovInstance or not S.aimFovCircle then return end
         local locked = false
         if S.aim then
-            local t = closest(S.aimFov / 10 * 3)
-            locked = t ~= nil
+            local m = getMurderer()
+            if m and m.Character then
+                local r = hrp()
+                if r and m.Character:FindFirstChild("HumanoidRootPart") then
+                    local dist = (m.Character.HumanoidRootPart.Position - r.Position).Magnitude
+                    locked = dist < (S.aimFov / 10 * 3)
+                end
+            end
         end
         FovRenderer.render(fovEnv, S.fovInstance, S.aimFov / 2, S.fovColor, S.fovLockColor, locked, S.fovFill, S.fovFillStrength, S.fovStyle, S.fovAnimated, delta, 1 - S.fovTransparency / 100)
     end)
@@ -457,14 +500,14 @@ end
 
 local function equipKnife()
     local c = char() if not c then return nil end
-    local k = findTool(c, "Knife")
+    local k = findTool(c, KNIFE_NAMES)
     if k then return k end
     local bp = LP:FindFirstChildOfClass("Backpack")
-    k = findTool(bp, "Knife")
+    k = findTool(bp, KNIFE_NAMES)
     if k and k:IsA("Tool") then
         local h = c:FindFirstChildOfClass("Humanoid")
         if h then pcall(function() h:EquipTool(k) end) end
-        return findTool(c, "Knife")
+        return findTool(c, KNIFE_NAMES)
     end
     return nil
 end
@@ -481,12 +524,12 @@ end
 
 local function findKnifeTarget()
     local c = char() local r = hrp() if not c or not r then return nil end
-    local k = findTool(c, "Knife")
+    local k = findTool(c, KNIFE_NAMES)
     local handle = k and k:FindFirstChild("Handle")
     local origin = handle and handle.Position or r.Position
     local best, bs, bp, bd
     for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LP and p.Character and S.roles[p] ~= "Dead" then
+        if p ~= LP and isInGame(p) then
             local tr = p.Character:FindFirstChild("HumanoidRootPart")
             local h = p.Character:FindFirstChildOfClass("Humanoid")
             if tr and h and h.Health > 0 then
@@ -504,6 +547,12 @@ local function findKnifeTarget()
         end
     end
     if best then return best, bp, bd end
+end
+
+local function aimAt(pos)
+    local cam = workspace.CurrentCamera
+    if not cam or not pos then return end
+    cam.CFrame = CFrame.lookAt(cam.CFrame.Position, pos)
 end
 
 local function hitKnife(t)
@@ -540,6 +589,7 @@ end
 local function espAdd(p)
     if p == LP then return end
     espRemove(p)
+    if not isInGame(p) then return end
     local c = p.Character if not c then return end
     local head = c:FindFirstChild("Head")
     local root = c:FindFirstChild("HumanoidRootPart")
@@ -550,10 +600,13 @@ local function espAdd(p)
 
     if S.esp then
         local hl = Instance.new("Highlight")
-        hl.FillColor, hl.OutlineColor = col, col
-        hl.FillTransparency, hl.OutlineTransparency = 0.5, 0
+        hl.FillColor = col
+        hl.OutlineColor = col
+        hl.FillTransparency = 0.5
+        hl.OutlineTransparency = 0
+        hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
         hl.Adornee = c
-        hl.Parent = CoreGui
+        hl.Parent = HOST
         table.insert(items, hl)
         items.hl = hl
     end
@@ -564,7 +617,7 @@ local function espAdd(p)
         bb.StudsOffset = Vector3.new(0, 3, 0)
         bb.AlwaysOnTop = true
         bb.Adornee = head
-        bb.Parent = CoreGui
+        bb.Parent = HOST
         local nl = Instance.new("TextLabel")
         nl.Size = UDim2.new(1, 0, 1, 0)
         nl.BackgroundTransparency = 1
@@ -583,23 +636,24 @@ end
 
 local function espUpdate()
     for p, e in pairs(S.espCache) do
-        local c = p.Character
-        if not c then espRemove(p) continue end
-        local h = c:FindFirstChildOfClass("Humanoid")
-        local root = c:FindFirstChild("HumanoidRootPart")
-        if not h or not root then continue end
-        local role = S.roles[p] or "Innocent"
-        local col = S.roleColor and rcol(role) or Color3.fromRGB(255, 80, 80)
-        if e.hl then e.hl.FillColor, e.hl.OutlineColor = col, col end
-        if e.nl then
-            local mr = hrp()
-            local d = mr and math.floor((root.Position - mr.Position).Magnitude) or 0
-            e.nl.Text = p.Name .. " | " .. role .. " | " .. d .. "m"
-            e.nl.TextColor3 = col
+        if not isInGame(p) then
+            espRemove(p)
+        else
+            local c = p.Character
+            local root = c and c:FindFirstChild("HumanoidRootPart")
+            local role = S.roles[p] or "Innocent"
+            local col = S.roleColor and rcol(role) or Color3.fromRGB(255, 80, 80)
+            if e.hl then e.hl.FillColor, e.hl.OutlineColor = col, col end
+            if e.nl and root then
+                local mr = hrp()
+                local d = mr and math.floor((root.Position - mr.Position).Magnitude) or 0
+                e.nl.Text = p.Name .. " | " .. role .. " | " .. d .. "m"
+                e.nl.TextColor3 = col
+            end
         end
     end
     for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LP and p.Character and not S.espCache[p] then
+        if p ~= LP and not S.espCache[p] and isInGame(p) then
             if S.esp or S.espName then espAdd(p) end
         end
     end
@@ -622,7 +676,7 @@ local function arrowUpdate()
         bb.Size = UDim2.new(0, 60, 0, 60)
         bb.StudsOffset = Vector3.new(0, 6, 0)
         bb.AlwaysOnTop = true
-        bb.Parent = CoreGui
+        bb.Parent = HOST
         local l = Instance.new("TextLabel")
         l.Size = UDim2.new(1, 0, 1, 0)
         l.BackgroundTransparency = 1
@@ -718,28 +772,26 @@ end
 
 local function startFarm()
     if S.farmThread then return end
-    if not gameInProgress() then log("Farm: no game in progress") return end
     if not S.octree then log("Farm: Octree not loaded") return end
-    local map = findMap()
+    local map = getMap()
     if not map then log("Farm: map not found") return end
     S.coinContainer = map:FindFirstChild("CoinContainer")
     if not S.coinContainer then log("Farm: CoinContainer missing") return end
     S.farmThread = task.spawn(function()
-        local isMurderer = S.myRole == "Murderer"
         if S.farmMode == "Uninterrupted" then
             local h = hum()
             if h then pcall(function() h:ChangeState(Enum.HumanoidStateType.Dead) end) end
             LP.CharacterAdded:Wait()
             task.wait(1)
             if not S.coin then S.farmThread = nil return end
-            if S.murderer and S.murderer.Character and char() then
-                char():PivotTo(S.murderer.Character:GetPivot())
-            end
+            local m = getMurderer()
+            if m and m.Character and char() then char():PivotTo(m.Character:GetPivot()) end
         elseif S.farmMode == "Murderer Only" then
-            if not isMurderer then log("Farm: not murderer") S.farmThread = nil S.coin = false return end
+            if S.myRole ~= "Murderer" then log("Farm: not murderer") S.farmThread = nil S.coin = false return end
         else
-            if not isAlive() and S.murderer and S.murderer.Character and char() then
-                char():PivotTo(S.murderer.Character:GetPivot())
+            local m = getMurderer()
+            if S.myRole == "Innocent" and m and m.Character and char() then
+                char():PivotTo(m.Character:GetPivot())
             end
         end
         if not S.coin then S.farmThread = nil return end
@@ -780,6 +832,230 @@ local function instantGrab()
         end
     end
     log("Grabbed " .. count .. " coins")
+end
+
+local function coinMagnetStep()
+    if not S.coinMagnet then return end
+    local r = hrp() if not r then return end
+    for _, map in ipairs(workspace:GetChildren()) do
+        local cc = map:FindFirstChild("CoinContainer")
+        if cc then
+            for _, coin in ipairs(cc:GetChildren()) do
+                if coin:IsA("BasePart") then
+                    local d = (coin.Position - r.Position).Magnitude
+                    if d <= S.coinMagnetRange then
+                        pcall(function() coin.CFrame = r.CFrame end)
+                    end
+                end
+            end
+        end
+    end
+end
+
+local function applyHitbox()
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LP and p.Character then
+            local root = p.Character:FindFirstChild("HumanoidRootPart")
+            if root and root:IsA("BasePart") then
+                if S.hitbox then
+                    if not S.hitboxSaved[root] then
+                        S.hitboxSaved[root] = { size = root.Size, trans = root.Transparency, collide = root.CanCollide }
+                    end
+                    root.Size = Vector3.new(S.hitboxSize, S.hitboxSize, S.hitboxSize)
+                    root.Transparency = S.hitboxTrans
+                    root.CanCollide = false
+                else
+                    local saved = S.hitboxSaved[root]
+                    if saved then
+                        root.Size = saved.size
+                        root.Transparency = saved.trans
+                        root.CanCollide = saved.collide
+                    end
+                end
+            end
+        end
+    end
+    if not S.hitbox then
+        for root, saved in pairs(S.hitboxSaved) do
+            if root and root.Parent then
+                pcall(function()
+                    root.Size = saved.size
+                    root.Transparency = saved.trans
+                    root.CanCollide = saved.collide
+                end)
+            end
+        end
+        table.clear(S.hitboxSaved)
+    end
+end
+
+local function autoDodgeStep()
+    if not S.autoDodge then return end
+    local m = getMurderer()
+    if not m or not m.Character then return end
+    local mr = hrp() if not mr then return end
+    local mRoot = m.Character:FindFirstChild("HumanoidRootPart")
+    if not mRoot then return end
+    local dist = (mRoot.Position - mr.Position).Magnitude
+    if dist <= S.dodgeRange and os.clock() - S.lastDodge > 0.5 then
+        S.lastDodge = os.clock()
+        local dir = (mr.Position - mRoot.Position)
+        if dir.Magnitude < 0.1 then dir = Vector3.new(math.random(-1, 1), 0, math.random(-1, 1)) end
+        dir = dir.Unit
+        local target = mr.Position + dir * S.dodgePower
+        local c = char()
+        if c then
+            c:PivotTo(CFrame.new(target))
+            pcall(function() mr.AssemblyLinearVelocity = dir * 50 end)
+        end
+    end
+end
+
+local function antiGriefStep()
+    if not S.antiGrief then return end
+    local m = getMurderer()
+    if not m or not m.Character then return end
+    local mRoot = m.Character:FindFirstChild("HumanoidRootPart")
+    local mr = hrp()
+    if not mRoot or not mr then return end
+    local dist = (mRoot.Position - mr.Position).Magnitude
+    if dist < 15 then
+        local c = char()
+        if c then
+            local dir = (mr.Position - mRoot.Position)
+            if dir.Magnitude < 0.1 then dir = Vector3.new(1, 0, 0) end
+            c:PivotTo(CFrame.new(mr.Position + dir.Unit * 60))
+        end
+    end
+end
+
+local function autoWinStep()
+    if not S.autoWin then return end
+    if S.myRole == "Murderer" then
+        local target, d = closest(100)
+        if target and d < 15 then hitKnife(target) end
+    elseif S.myRole == "Sheriff" then
+        local m = getMurderer()
+        if m and m.Character then
+            local c = char()
+            if c and c:FindFirstChild("Gun") then fireGun() end
+        end
+    end
+end
+
+local function recordRouteStep()
+    if not S.routeRecording then return end
+    local r = hrp() if not r then return end
+    local pos = r.Position
+    local last = S.recSamples[#S.recSamples]
+    if not last or (pos - Vector3.new(last.x, last.y, last.z)).Magnitude > 2 then
+        table.insert(S.recSamples, { x = pos.X, y = pos.Y, z = pos.Z })
+        if #S.recSamples > 500 then
+            local mapName = getMap() and getMap().Name or "unknown"
+            local ok = pcall(function()
+                writefile("mm2_route_" .. mapName .. ".json", HttpService:JSONEncode(S.recSamples))
+            end)
+            if ok then log("Route saved: " .. mapName .. " (" .. #S.recSamples .. " samples)") end
+            S.recSamples = {}
+        end
+    end
+end
+
+local function playRouteStep()
+    if not S.route or not S.route[1] then return end
+    local r = hrp() if not r then return end
+    local bestIdx, bestD = 1, math.huge
+    for i, sample in ipairs(S.route) do
+        local d = (Vector3.new(sample.x, sample.y, sample.z) - r.Position).Magnitude
+        if d < bestD then bestD = d bestIdx = i end
+    end
+    local nextIdx = bestIdx + 1
+    if nextIdx > #S.route then nextIdx = 1 end
+    local target = Vector3.new(S.route[nextIdx].x, S.route[nextIdx].y, S.route[nextIdx].z)
+    local c = char()
+    if c then c:PivotTo(CFrame.new(target)) end
+end
+
+local function loadRoute()
+    local map = getMap()
+    if not map then return end
+    local mapName = map.Name
+    if not isfile then return end
+    local f = "mm2_route_" .. mapName .. ".json"
+    if isfile(f) then
+        local ok, data = pcall(function() return HttpService:JSONDecode(readfile(f)) end)
+        if ok and type(data) == "table" and #data > 2 then
+            S.route = data
+            log("Route loaded: " .. mapName .. " (" .. #data .. " samples)")
+        end
+    end
+end
+
+local function clearRoute()
+    local map = getMap()
+    if not map then return end
+    local f = "mm2_route_" .. map.Name .. ".json"
+    if isfile and isfile(f) then pcall(function() delfile(f) end) end
+    S.route = nil
+    log("Route cleared")
+end
+
+local function startBot()
+    if S.botActive then return end
+    S.botActive = true
+    loadRoute()
+    S.botThread = task.spawn(function()
+        while S.botActive do
+            local role = S.myRole
+            if role == "Murderer" then
+                local target, d = closest(100)
+                if target and d < 15 then
+                    hitKnife(target)
+                end
+            elseif role == "Sheriff" then
+                local m = getMurderer()
+                if m and m.Character then
+                    local c = char()
+                    if c and not c:FindFirstChild("Gun") then
+                        local bp = LP:FindFirstChildOfClass("Backpack")
+                        local g = bp and bp:FindFirstChild("Gun")
+                        if g then
+                            local h = c:FindFirstChildOfClass("Humanoid")
+                            if h then pcall(function() h:EquipTool(g) end) end
+                        end
+                    end
+                    if c and c:FindFirstChild("Gun") then
+                        if os.clock() - S.lastShot > 0.2 then
+                            S.lastShot = os.clock()
+                            fireGun()
+                        end
+                    end
+                end
+            else
+                if S.route then
+                    playRouteStep()
+                else
+                    local m = getMurderer()
+                    if m and m.Character and char() then
+                        local mr = hrp()
+                        local mRoot = m.Character:FindFirstChild("HumanoidRootPart")
+                        if mr and mRoot and (mRoot.Position - mr.Position).Magnitude < 60 then
+                            autoDodgeStep()
+                        end
+                    end
+                end
+            end
+            task.wait(0.15)
+        end
+    end)
+end
+
+local function stopBot()
+    S.botActive = false
+    if S.botThread then
+        pcall(function() task.cancel(S.botThread) end)
+        S.botThread = nil
+    end
 end
 
 local function boxOpen()
@@ -1086,6 +1362,7 @@ local FarmTab = Window:CreateTab({ Name = "Farm", Icon = "coins" })
 local MoveTab = Window:CreateTab({ Name = "Move", Icon = "move" })
 local AATab = Window:CreateTab({ Name = "Anti-Aim", Icon = "shield" })
 local MiscTab = Window:CreateTab({ Name = "Misc", Icon = "settings" })
+local BotTab = Window:CreateTab({ Name = "Bot", Icon = "cpu" })
 
 local ABox = SheriffTab:CreateGroupbox({ Name = "Silent Aim", Side = "Left" })
 local FovBox = SheriffTab:CreateGroupbox({ Name = "FOV Circle", Side = "Right" })
@@ -1115,6 +1392,16 @@ ABox:CreateToggle({
 ABox:CreateToggle({
     Name = "Prediction", Flag = "pr", CurrentValue = S.aimPred,
     Callback = function(v) S.aimPred = v end,
+})
+ABox:CreateDropdown({
+    Name = "Pred Mode",
+    Options = { "Ping", "Speed" },
+    Default = "Ping",
+    Callback = function(v) S.aimPredMode = v end,
+})
+ABox:CreateSlider({
+    Name = "Pred Value", Min = 1, Max = 10, Default = S.aimPredValue,
+    Callback = function(v) S.aimPredValue = v end,
 })
 
 FovBox:CreateToggle({
@@ -1187,7 +1474,7 @@ KBox:CreateToggle({
                 if os.clock() - S.lastSwing < 0.15 then return end
                 local mr = hrp() if not mr then return end
                 for _, p in ipairs(Players:GetPlayers()) do
-                    if p ~= LP and p.Character and S.roles[p] ~= "Dead" then
+                    if p ~= LP and isInGame(p) then
                         local r = p.Character:FindFirstChild("HumanoidRootPart")
                         if r and (r.Position - mr.Position).Magnitude <= S.auraR then
                             S.lastSwing = os.clock()
@@ -1229,13 +1516,10 @@ KBox:CreateToggle({
                 if not S.killAll or S.myRole ~= "Murderer" then return end
                 if os.clock() - S.lastSwing < 0.1 then return end
                 for _, p in ipairs(Players:GetPlayers()) do
-                    if p ~= LP and p.Character and S.roles[p] ~= "Dead" then
-                        local h = p.Character:FindFirstChildOfClass("Humanoid")
-                        if h and h.Health > 0 then
-                            S.lastSwing = os.clock()
-                            hitKnife(p)
-                            break
-                        end
+                    if p ~= LP and isInGame(p) then
+                        S.lastSwing = os.clock()
+                        hitKnife(p)
+                        break
                     end
                 end
             end)
@@ -1250,7 +1534,9 @@ NBox:CreateToggle({
         if v then
             setLoop("knifeAim", true, RunService.Heartbeat, function()
                 if not S.knifeAim or S.myRole ~= "Murderer" then return end
-                findKnifeTarget()
+                local t, pos = findKnifeTarget()
+                if not t or not pos then return end
+                aimAt(pos)
             end)
         else setLoop("knifeAim", false) end
     end,
@@ -1299,7 +1585,7 @@ local EBox = ESPTab:CreateGroupbox({ Name = "Player ESP", Side = "Left" })
 local CBox = ESPTab:CreateGroupbox({ Name = "Extras", Side = "Right" })
 
 EBox:CreateToggle({
-    Name = "ESP Highlight", Flag = "eb", CurrentValue = S.esp,
+    Name = "ESP Body", Flag = "eb", CurrentValue = S.esp,
     Callback = function(v) S.esp = v removeAllEsp() end,
 })
 EBox:CreateToggle({
@@ -1344,6 +1630,22 @@ FBox:CreateToggle({
     Callback = function(v) S.farmReturn = v end,
 })
 FBox:CreateButton({ Name = "Instant Grab", Callback = instantGrab })
+FBox:CreateToggle({
+    Name = "Coin Magnet", Flag = "cm", CurrentValue = S.coinMagnet,
+    Callback = function(v)
+        S.coinMagnet = v
+        if v then
+            setLoop("coinMagnet", true, RunService.Heartbeat, function()
+                if not S.coinMagnet then return end
+                pcall(coinMagnetStep)
+            end)
+        else setLoop("coinMagnet", false) end
+    end,
+})
+FBox:CreateSlider({
+    Name = "Magnet Range", Min = 20, Max = 200, Default = S.coinMagnetRange,
+    Callback = function(v) S.coinMagnetRange = v end,
+})
 
 BoxBox:CreateToggle({
     Name = "Auto Box Open", Flag = "bo", CurrentValue = S.box,
@@ -1460,6 +1762,8 @@ AABox:CreateSlider({
 
 local PBox = MiscTab:CreateGroupbox({ Name = "Protection", Side = "Left" })
 local LBox = MiscTab:CreateGroupbox({ Name = "Server", Side = "Right" })
+local HBox = MiscTab:CreateGroupbox({ Name = "Hitbox", Side = "Right" })
+local DBox = MiscTab:CreateGroupbox({ Name = "Defense", Side = "Left" })
 
 PBox:CreateToggle({
     Name = "Anti-Fling", Flag = "af", CurrentValue = S.antiFling,
@@ -1478,6 +1782,52 @@ PBox:CreateToggle({
     Callback = function(v) toggleXray(v) end,
 })
 
+HBox:CreateToggle({
+    Name = "Hitbox Expander", Flag = "hb", CurrentValue = S.hitbox,
+    Callback = function(v) S.hitbox = v end,
+})
+HBox:CreateSlider({
+    Name = "Size", Min = 2, Max = 20, Default = S.hitboxSize,
+    Callback = function(v) S.hitboxSize = v end,
+})
+HBox:CreateSlider({
+    Name = "Transparency", Min = 0, Max = 1, Default = S.hitboxTrans,
+    Callback = function(v) S.hitboxTrans = v end,
+})
+
+DBox:CreateToggle({
+    Name = "Auto Dodge", Flag = "ad", CurrentValue = S.autoDodge,
+    Callback = function(v)
+        S.autoDodge = v
+        if v then
+            setLoop("autoDodge", true, RunService.Heartbeat, function()
+                if not S.autoDodge then return end
+                pcall(autoDodgeStep)
+            end)
+        else setLoop("autoDodge", false) end
+    end,
+})
+DBox:CreateSlider({
+    Name = "Dodge Range", Min = 10, Max = 100, Default = S.dodgeRange,
+    Callback = function(v) S.dodgeRange = v end,
+})
+DBox:CreateSlider({
+    Name = "Dodge Power", Min = 20, Max = 200, Default = S.dodgePower,
+    Callback = function(v) S.dodgePower = v end,
+})
+DBox:CreateToggle({
+    Name = "Anti-Grief", Flag = "ag", CurrentValue = S.antiGrief,
+    Callback = function(v)
+        S.antiGrief = v
+        if v then
+            setLoop("antiGrief", true, RunService.Heartbeat, function()
+                if not S.antiGrief then return end
+                pcall(antiGriefStep)
+            end)
+        else setLoop("antiGrief", false) end
+    end,
+})
+
 LBox:CreateButton({ Name = "Bring Gun", Callback = bringGun })
 LBox:CreateButton({
     Name = "Rejoin",
@@ -1488,6 +1838,56 @@ LBox:CreateButton({
     Callback = function() if _G.ApexMM2_Cleanup then pcall(_G.ApexMM2_Cleanup) end end,
 })
 
+local BBox = BotTab:CreateGroupbox({ Name = "AI Bot", Side = "Left" })
+local RBox = BotTab:CreateGroupbox({ Name = "Route", Side = "Right" })
+
+BBox:CreateToggle({
+    Name = "AI Bot (Play for Me)", Flag = "bot", CurrentValue = S.botActive,
+    Callback = function(v)
+        if v then startBot() else stopBot() end
+    end,
+})
+BBox:CreateToggle({
+    Name = "Auto Win", Flag = "aw", CurrentValue = S.autoWin,
+    Callback = function(v)
+        S.autoWin = v
+        if v then
+            setLoop("autoWin", true, RunService.Heartbeat, function()
+                if not S.autoWin then return end
+                pcall(autoWinStep)
+            end)
+        else setLoop("autoWin", false) end
+    end,
+})
+
+RBox:CreateToggle({
+    Name = "Record Route", Flag = "rr", CurrentValue = S.routeRecording,
+    Callback = function(v)
+        S.routeRecording = v
+        if v then S.recSamples = {} end
+    end,
+})
+RBox:CreateButton({
+    Name = "Save Route",
+    Callback = function()
+        if #S.recSamples < 3 then log("Nothing recorded") return end
+        local mapName = getMap() and getMap().Name or "unknown"
+        local ok = pcall(function()
+            writefile("mm2_route_" .. mapName .. ".json", HttpService:JSONEncode(S.recSamples))
+        end)
+        if ok then log("Route saved: " .. mapName) else log("Save failed") end
+        S.recSamples = {}
+    end,
+})
+RBox:CreateButton({
+    Name = "Load Route",
+    Callback = function() loadRoute() end,
+})
+RBox:CreateButton({
+    Name = "Clear Route",
+    Callback = function() clearRoute() end,
+})
+
 setLoop("espL", true, RunService.Heartbeat, function()
     if os.clock() - (S.espT or 0) < 0.15 then return end
     S.espT = os.clock()
@@ -1496,9 +1896,20 @@ setLoop("espL", true, RunService.Heartbeat, function()
 end)
 
 setLoop("roleDet", true, RunService.Heartbeat, function()
-    if os.clock() - (S.roleT or 0) < 1 then return end
+    if os.clock() - (S.roleT or 0) < 0.5 then return end
     S.roleT = os.clock()
     pcall(updateRoles)
+end)
+
+setLoop("hitboxL", true, RunService.Heartbeat, function()
+    if os.clock() - (S.hitboxT or 0) < 0.2 then return end
+    S.hitboxT = os.clock()
+    pcall(applyHitbox)
+end)
+
+setLoop("coinMagnetL", true, RunService.Heartbeat, function()
+    if not S.coinMagnet then return end
+    pcall(coinMagnetStep)
 end)
 
 addConn(UIS.JumpRequest:Connect(function()
@@ -1527,30 +1938,28 @@ end))
 
 addConn(Players.DescendantAdded:Connect(function(d)
     if d:IsA("Tool") and (d.Name == "Gun" or d.Name == "Knife" or d.Name == "Revolver") then
-        task.delay(0.5, updateRoles)
+        task.delay(0.3, updateRoles)
     end
 end))
 addConn(Players.DescendantRemoving:Connect(function(d)
     if d:IsA("Tool") and (d.Name == "Gun" or d.Name == "Knife" or d.Name == "Revolver") then
-        task.delay(0.5, updateRoles)
+        task.delay(0.3, updateRoles)
     end
 end))
 addConn(workspace.DescendantAdded:Connect(function(d)
     if d:IsA("Tool") or d.Name == "GunDrop" then
-        task.delay(0.5, updateRoles)
+        task.delay(0.3, updateRoles)
     end
 end))
 addConn(workspace.DescendantRemoving:Connect(function(d)
     if d:IsA("Tool") or d.Name == "GunDrop" then
-        task.delay(0.5, updateRoles)
+        task.delay(0.3, updateRoles)
     end
 end))
 
 task.spawn(function()
     task.wait(2)
     updateRoles()
-    local r = myRole()
-    if r ~= "Innocent" then S.myRole = r end
 end)
 
 _G.ApexMM2_Cleanup = function()
@@ -1563,6 +1972,15 @@ _G.ApexMM2_Cleanup = function()
     if S.arrowBB then pcall(function() S.arrowBB:Destroy() end) S.arrowBB = nil end
     stopFarm()
     S.coin = false S.box = false
+    S.coinMagnet = false
+    S.hitbox = false
+    applyHitbox()
+    S.autoDodge = false
+    S.antiGrief = false
+    S.autoWin = false
+    stopBot()
+    S.routeRecording = false
+    S.recSamples = {}
     toggleFly(false) toggleNoclip(false) toggleInvis(false) toggleBhop(false) toggleSpin(false)
     if S.spinTrack then pcall(function() S.spinTrack:Stop(0.2) end) end
     toggleAntiFling(false) toggleAntiCoin(false) toggleGod(false) toggleXray(false)

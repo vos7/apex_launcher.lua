@@ -1,5 +1,49 @@
 if _G.ApexScanner_Cleanup then pcall(_G.ApexScanner_Cleanup) end
 
+local function safeHttpGet(url)
+    local ok, body = pcall(function()
+        if type(game.HttpGet) == "function" then
+            return game:HttpGet(url)
+        end
+    end)
+    if ok and type(body) == "string" and #body > 0 then return body end
+    if type(syn) == "table" and type(syn.request) == "function" then
+        local ok2, res = pcall(function()
+            return syn.request({ Url = url, Method = "GET" })
+        end)
+        if ok2 and type(res) == "table" and type(res.Body) == "string" then return res.Body end
+    end
+    if type(http_request) == "function" then
+        local ok3, res = pcall(function()
+            return http_request({ Url = url, Method = "GET" })
+        end)
+        if ok3 and type(res) == "table" and type(res.Body) == "string" then return res.Body end
+    end
+    if type(request) == "function" then
+        local ok4, res = pcall(function()
+            return request({ Url = url, Method = "GET" })
+        end)
+        if ok4 and type(res) == "table" and type(res.Body) == "string" then return res.Body end
+    end
+    return nil
+end
+
+local function safeLoadstring(src)
+    if type(loadstring) == "function" then
+        local ok, fn = pcall(loadstring, src)
+        if ok and type(fn) == "function" then return fn end
+    end
+    if type(load) == "function" then
+        local ok, fn = pcall(load, src)
+        if ok and type(fn) == "function" then return fn end
+    end
+    local ok, fn = pcall(function()
+        return loadstring(src)
+    end)
+    if ok and type(fn) == "function" then return fn end
+    return nil
+end
+
 local Airflow
 do
     local urls = {
@@ -7,10 +51,21 @@ do
         "https://raw.githubusercontent.com/PookiePepelsss/Airflow-UI/refs/heads/main/Source.luau",
     }
     for _, u in ipairs(urls) do
-        local ok, lib = pcall(function() return loadstring(game:HttpGet(u))() end)
-        if ok and type(lib) == "table" and type(lib.CreateWindow) == "function" then Airflow = lib break end
+        local src = safeHttpGet(u)
+        if src then
+            local fn = safeLoadstring(src)
+            if fn then
+                local ok, lib = pcall(fn)
+                if ok and type(lib) == "table" and type(lib.CreateWindow) == "function" then
+                    Airflow = lib
+                    break
+                end
+            end
+        end
     end
-    if not Airflow then error("Airflow load failed") end
+    if not Airflow then
+        error("Airflow load failed: loadstring or HttpGet is nil. Check Delta executor settings (disable Anti-Scam / Disable Robux).")
+    end
 end
 
 local Players = game:GetService("Players")

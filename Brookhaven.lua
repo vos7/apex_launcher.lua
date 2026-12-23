@@ -47,9 +47,16 @@ local S = {
     flyState = { active = false, up = false, down = false, gyro = nil, vel = nil },
     playerStats = {},
     conns = {}, loops = {},
+    esp = false, espName = false, espCol = Color3.fromRGB(255, 80, 80),
+    espCache = {},
+    fullbright = false,
+    showInfoCard = true,
+    shiftlock = false,
+    chatSpam = false, chatSpamText = "", chatSpamDelay = 3,
+    lagLoop = false,
 }
 
-local timers = { hair = 0, skin = 0, nameRep = 0, nameCol = 0, dd = 0 }
+local timers = { hair = 0, skin = 0, nameRep = 0, nameCol = 0, dd = 0, esp = 0, info = 0 }
 local CONFIG_FILE = "ApexBH_Settings.json"
 
 local function isSer(v)
@@ -128,6 +135,13 @@ local function setLoop(n, on, ev, fn)
     elseif not on and S.loops[n] then S.loops[n]:Disconnect() S.loops[n] = nil end
 end
 
+local function safeRun(fn, label)
+    local ok, err = pcall(fn)
+    if not ok then
+        warn("[APEX] ERROR in " .. tostring(label) .. ": " .. tostring(err))
+    end
+end
+
 local Controls
 do
     task.spawn(function()
@@ -191,6 +205,7 @@ local function getHairR() return findRemote("1Max1y") end
 local function getNameR() return findRemote("1RPNam1eTex1t") end
 local function getNameColR() return findRemote("1RPNam1eColo1r") end
 local function getHousePickR() return findRemote("1Gettin1gHous1e") end
+local function getJobR() return findRAny({ "1Jo1b", "Jobs" }) end
 local function getLotBuildR()
     local rem = RS:FindFirstChild("Remotes")
     if rem then
@@ -211,23 +226,6 @@ local function waitTool(name, timeout)
         if tool and tool:IsA("Tool") then return tool end
         task.wait(0.05)
     end
-end
-
-local function equipTool(name)
-    local c = char()
-    if not c then return false end
-    local h = c:FindFirstChildOfClass("Humanoid")
-    if not h then return false end
-    if c:FindFirstChild(name) then return true end
-    local bp = LP:FindFirstChild("Backpack")
-    local t = bp and bp:FindFirstChild(name)
-    if t then
-        pcall(function() h:EquipTool(t) end)
-        task.wait(0.1)
-        local c2 = char()
-        return c2 and c2:FindFirstChild(name) ~= nil
-    end
-    return false
 end
 
 local function giveTool(name)
@@ -267,6 +265,12 @@ local function banFromHouse(pl)
     local r = getTrigR()
     if not r or not pl or not pl.Character then return false end
     return pcall(function() r:FireServer("BanPlayerFromHouse", pl, pl.Character) end)
+end
+
+local function giveJob(id, text, flag)
+    local r = getJobR()
+    if not r then return false end
+    return pcall(function() r:FireServer("GiveJobUIMenu", tostring(id), tostring(text), flag ~= false) end)
 end
 
 local statsInit = false
@@ -855,78 +859,6 @@ local function copyHouse(targetName)
     notify({ Title = "Copy House", Content = "Building " .. houseType .. " on lot " .. myLot, Type = "success", Duration = 6 })
 end
 
-local flyGUI = nil
-
-local function flyBuildGUI()
-    if flyGUI and flyGUI.Parent then return end
-    local pg = LP:FindFirstChild("PlayerGui")
-    if not pg then return end
-    local sg = Instance.new("ScreenGui")
-    sg.Name = "APEX_FlyUI"
-    sg.ResetOnSpawn = false
-    sg.DisplayOrder = 450
-    sg.Parent = pg
-
-    local container = Instance.new("Frame")
-    container.Size = UDim2.new(0, 180, 0, 60)
-    container.Position = UDim2.new(0.03, 0, 0.35, 0)
-    container.BackgroundTransparency = 1
-    container.Parent = sg
-
-    local function mkBtn(text, pos, bg)
-        local b = Instance.new("TextButton")
-        b.Size = UDim2.new(0, 85, 0, 55)
-        b.Position = pos
-        b.BackgroundColor3 = bg
-        b.BorderSizePixel = 0
-        b.Text = text
-        b.TextColor3 = Color3.new(1, 1, 1)
-        b.Font = Enum.Font.GothamBold
-        b.TextSize = 22
-        b.Parent = container
-        local c = Instance.new("UICorner")
-        c.CornerRadius = UDim.new(0, 8)
-        c.Parent = b
-        local st = Instance.new("UIStroke")
-        st.Color = Color3.fromRGB(255, 255, 255)
-        st.Thickness = 1
-        st.Transparency = 0.7
-        st.Parent = b
-        return b
-    end
-
-    local upBtn = mkBtn("▲ UP", UDim2.new(0, 0, 0, 0), Color3.fromRGB(48, 209, 88))
-    local dnBtn = mkBtn("▼ DN", UDim2.new(0, 90, 0, 0), Color3.fromRGB(255, 159, 10))
-
-    upBtn.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
-            S.flyState.up = true
-        end
-    end)
-    upBtn.InputEnded:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
-            S.flyState.up = false
-        end
-    end)
-    dnBtn.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
-            S.flyState.down = true
-        end
-    end)
-    dnBtn.InputEnded:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
-            S.flyState.down = false
-        end
-    end)
-
-    flyGUI = sg
-end
-
-local function flyDestroyGUI()
-    if flyGUI and flyGUI.Parent then pcall(function() flyGUI:Destroy() end) end
-    flyGUI = nil
-end
-
 local function flyStop()
     S.flyState.active = false
     S.flyState.up = false
@@ -938,7 +870,6 @@ local function flyStop()
         local h = c:FindFirstChildOfClass("Humanoid")
         if h then pcall(function() h.PlatformStand = false end) end
     end
-    flyDestroyGUI()
 end
 
 local function flyStart()
@@ -962,7 +893,6 @@ local function flyStart()
     S.flyState.gyro = gyro
     S.flyState.vel = vel
     S.flyState.active = true
-    flyBuildGUI()
     setLoop("fly", true, RunService.RenderStepped, function()
         if not S.flyState.active or not S.flyState.gyro or not S.flyState.vel then return end
         local chr = LP.Character
@@ -1066,6 +996,111 @@ local function syncCarFly()
     end)
 end
 
+local infoCardSG = nil
+local infoCardUI = nil
+
+local function createInfoCard()
+    local pg = LP:FindFirstChild("PlayerGui")
+    if not pg then return end
+    if infoCardSG and infoCardSG.Parent then infoCardSG:Destroy() end
+
+    local sg = Instance.new("ScreenGui")
+    sg.Name = "APEX_InfoCard"
+    sg.ResetOnSpawn = false
+    sg.DisplayOrder = 400
+    sg.Parent = pg
+
+    local card = Instance.new("Frame")
+    card.Size = UDim2.new(0, 280, 0, 140)
+    card.Position = UDim2.new(1, -300, 0, 80)
+    card.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+    card.BackgroundTransparency = 0.1
+    card.BorderSizePixel = 0
+    card.Parent = sg
+    local cc = Instance.new("UICorner") cc.CornerRadius = UDim.new(0, 10) cc.Parent = card
+    local cs = Instance.new("UIStroke") cs.Color = Color3.fromRGB(80, 110, 200) cs.Thickness = 1.2 cs.Transparency = 0.4 cs.Parent = card
+
+    local avatar = Instance.new("ImageLabel")
+    avatar.Size = UDim2.new(0, 90, 0, 90)
+    avatar.Position = UDim2.new(1, -100, 0, 20)
+    avatar.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
+    avatar.BorderSizePixel = 0
+    avatar.Parent = card
+    local ac = Instance.new("UICorner") ac.CornerRadius = UDim.new(0, 6) ac.Parent = avatar
+
+    local titleLbl = Instance.new("TextLabel")
+    titleLbl.Size = UDim2.new(1, -110, 0, 22)
+    titleLbl.Position = UDim2.new(0, 10, 0, 8)
+    titleLbl.BackgroundTransparency = 1
+    titleLbl.Text = "No target"
+    titleLbl.TextColor3 = Color3.fromRGB(240, 240, 240)
+    titleLbl.Font = Enum.Font.GothamBold
+    titleLbl.TextSize = 15
+    titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+    titleLbl.Parent = card
+
+    local function mkRow(y, label)
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -110, 0, 18)
+        lbl.Position = UDim2.new(0, 10, 0, y)
+        lbl.BackgroundTransparency = 1
+        lbl.Text = label .. ": -"
+        lbl.TextColor3 = Color3.fromRGB(200, 200, 210)
+        lbl.Font = Enum.Font.Gotham
+        lbl.TextSize = 12
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.Parent = card
+        return lbl
+    end
+
+    local uidLbl = mkRow(32, "ID")
+    local ageLbl = mkRow(50, "Age")
+    local playLbl = mkRow(68, "Session")
+    local joinLbl = mkRow(86, "Join / Leave")
+
+    local function update(p)
+        if not p then
+            titleLbl.Text = "No target selected"
+            titleLbl.TextColor3 = Color3.fromRGB(240, 240, 240)
+            uidLbl.Text = "ID: -"
+            ageLbl.Text = "Age: -"
+            playLbl.Text = "Session: -"
+            joinLbl.Text = "Join / Leave: -"
+            avatar.Image = ""
+            return
+        end
+        local info = getPlayerInfo(p)
+        if not info then return end
+        titleLbl.Text = info.display .. (info.online and "" or " (offline)")
+        titleLbl.TextColor3 = info.online and Color3.fromRGB(240, 240, 240) or Color3.fromRGB(150, 150, 150)
+        uidLbl.Text = "ID: " .. tostring(info.userId)
+        ageLbl.Text = "Age: " .. info.years .. "y " .. info.days .. "d"
+        playLbl.Text = "Session: " .. info.playtime
+        joinLbl.Text = "Join: " .. info.joins .. "  /  Leave: " .. info.leaves
+        if info.thumb ~= "" then
+            pcall(function() avatar.Image = info.thumb end)
+        end
+    end
+
+    local closeBtn = Instance.new("TextButton")
+    closeBtn.Size = UDim2.new(0, 24, 0, 24)
+    closeBtn.Position = UDim2.new(1, -28, 0, 4)
+    closeBtn.BackgroundTransparency = 1
+    closeBtn.Text = "×"
+    closeBtn.TextColor3 = Color3.fromRGB(200, 200, 200)
+    closeBtn.Font = Enum.Font.GothamBold
+    closeBtn.TextSize = 20
+    closeBtn.Parent = card
+    closeBtn.MouseButton1Click:Connect(function()
+        sg.Enabled = false
+    end)
+
+    infoCardSG = sg
+    infoCardUI = { update = update, sg = sg }
+end
+
+createInfoCard()
+
 local function getPlayerFromScreen(x, y)
     local unitRay = Cam:ScreenPointToRay(x, y)
     local rp = RaycastParams.new()
@@ -1114,6 +1149,8 @@ local Window = Airflow:CreateWindow({
     ToggleKey = Enum.KeyCode.RightShift,
     Icon = "crown",
     Size = UDim2.fromOffset(900, 640),
+    Width = 900,
+    Height = 640,
 })
 
 local function safeTab(name, icon)
@@ -1125,102 +1162,14 @@ end
 
 local TargetTab = safeTab("Target", "target")
 local HouseTab = safeTab("House", "house")
-local FlingTab = safeTab("Fling", "zap")
 local PlayerTab = safeTab("Player", "user")
 local AvatarTab = safeTab("Avatar", "users")
-local NameTab = safeTab("Name", "type")
+local VisualsTab = safeTab("Visuals", "eye")
+local MusicTab = safeTab("Music", "music")
+local CarsTab = safeTab("Cars", "car")
+local TrollTab = safeTab("Troll", "smile")
+local TagsTab = safeTab("Tags", "award")
 local MiscTab = safeTab("Misc", "settings")
-
-if not TargetTab then warn("[APEX] Tab creation failed") return end
-
-local targetDropdown, houseCopyTarget, infoCard, killTargetDropdown
-
-local function buildInfoCard(parent)
-    local card = Instance.new("Frame")
-    card.Size = UDim2.new(1, -8, 0, 125)
-    card.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
-    card.BorderSizePixel = 0
-    card.Parent = parent
-    local cc = Instance.new("UICorner") cc.CornerRadius = UDim.new(0, 8) cc.Parent = card
-
-    local avatar = Instance.new("ImageLabel")
-    avatar.Size = UDim2.new(0, 90, 0, 90)
-    avatar.Position = UDim2.new(1, -100, 0, 17)
-    avatar.BackgroundColor3 = Color3.fromRGB(28, 28, 34)
-    avatar.BorderSizePixel = 0
-    avatar.Parent = card
-    local ac = Instance.new("UICorner") ac.CornerRadius = UDim.new(0, 6) ac.Parent = avatar
-    local ast = Instance.new("UIStroke") ast.Color = Color3.fromRGB(60, 60, 70) ast.Thickness = 1 ast.Parent = avatar
-
-    local displayLbl = Instance.new("TextLabel")
-    displayLbl.Size = UDim2.new(1, -110, 0, 22)
-    displayLbl.Position = UDim2.new(0, 12, 0, 8)
-    displayLbl.BackgroundTransparency = 1
-    displayLbl.Text = "No target selected"
-    displayLbl.TextColor3 = Color3.fromRGB(240, 240, 240)
-    displayLbl.Font = Enum.Font.GothamBold
-    displayLbl.TextSize = 15
-    displayLbl.TextXAlignment = Enum.TextXAlignment.Left
-    displayLbl.Parent = card
-
-    local function mkRow(y, label)
-        local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, -110, 0, 18)
-        lbl.Position = UDim2.new(0, 12, 0, y)
-        lbl.BackgroundTransparency = 1
-        lbl.Text = label .. ": -"
-        lbl.TextColor3 = Color3.fromRGB(200, 200, 210)
-        lbl.Font = Enum.Font.Gotham
-        lbl.TextSize = 12
-        lbl.TextXAlignment = Enum.TextXAlignment.Left
-        lbl.Parent = card
-        return lbl
-    end
-
-    local uidLbl = mkRow(34, "ID")
-    local ageLbl = mkRow(52, "Age")
-    local playLbl = mkRow(70, "Session")
-    local joinLbl = mkRow(88, "Join / Leave")
-
-    local function update(p)
-        if not p then
-            displayLbl.Text = "No target selected"
-            displayLbl.TextColor3 = Color3.fromRGB(240, 240, 240)
-            uidLbl.Text = "ID: -"
-            ageLbl.Text = "Age: -"
-            playLbl.Text = "Session: -"
-            joinLbl.Text = "Join / Leave: -"
-            avatar.Image = ""
-            return
-        end
-        local info = getPlayerInfo(p)
-        if not info then return end
-        displayLbl.Text = info.display .. (info.online and "" or " (offline)")
-        displayLbl.TextColor3 = info.online and Color3.fromRGB(240, 240, 240) or Color3.fromRGB(150, 150, 150)
-        uidLbl.Text = "ID: " .. tostring(info.userId)
-        ageLbl.Text = "Age: " .. info.years .. "y " .. info.days .. "d"
-        playLbl.Text = "Session: " .. info.playtime
-        joinLbl.Text = "Join: " .. info.joins .. "  /  Leave: " .. info.leaves
-        if info.thumb ~= "" then
-            pcall(function() avatar.Image = info.thumb end)
-        end
-    end
-
-    task.spawn(function()
-        while card.Parent do
-            task.wait(1)
-            pcall(function() update(S.target) end)
-        end
-    end)
-
-    return { update = update }
-end
-
-local InfoBox = TargetTab:CreateGroupbox({ Name = "Player Info", Side = "Left" })
-local ActionsBox = TargetTab:CreateGroupbox({ Name = "Actions", Side = "Right" })
-local KillBox = TargetTab:CreateGroupbox({ Name = "Kill Control", Side = "Left" })
-
-infoCard = buildInfoCard(InfoBox)
 
 local function buildPlayerList()
     local list = {}
@@ -1231,9 +1180,11 @@ local function buildPlayerList()
     return list
 end
 
+local targetDropdown, killTargetDropdown, houseCopyTarget, flingTargetDropdown, viewTargetDropdown
+
 local function refreshAllDropdowns()
     local list = buildPlayerList()
-    for _, dd in ipairs({ targetDropdown, killTargetDropdown, houseCopyTarget }) do
+    for _, dd in ipairs({ targetDropdown, killTargetDropdown, houseCopyTarget, flingTargetDropdown, viewTargetDropdown }) do
         if dd then
             pcall(function()
                 if type(dd.Set) == "function" then dd:Set(list) end
@@ -1243,422 +1194,781 @@ local function refreshAllDropdowns()
     end
 end
 
-targetDropdown = ActionsBox:CreateDropdown({
-    Name = "Select Target",
-    Options = buildPlayerList(),
-    Default = "(none)",
-    Callback = function(v)
-        S.target = Players:FindFirstChild(tostring(v))
-        scheduleSave()
-    end,
-})
+if TargetTab then
+    safeRun(function()
+        local InfoBox = TargetTab:CreateGroupbox({ Name = "Player Info", Side = "Left" })
+        InfoBox:CreateButton({
+            Name = "Show Target Info",
+            Desc = "Show full info in notification",
+            Callback = function()
+                local info = getPlayerInfo(S.target)
+                if not info then notify({ Title = "Info", Content = "No target selected", Type = "warning" }) return end
+                local txt = string.format("Name: %s\nID: %d\nAge: %d years %d days\nSession: %s\nJoins: %d / Leaves: %d",
+                    info.display, info.userId, info.years, info.days, info.playtime, info.joins, info.leaves)
+                notify({ Title = "Player Info", Content = txt, Type = "info", Duration = 15 })
+            end,
+        })
+        InfoBox:CreateToggle({
+            Name = "Show Info Card",
+            Desc = "Floating card at top-right",
+            Flag = "showInfoCard",
+            CurrentValue = S.showInfoCard,
+            Callback = function(v)
+                S.showInfoCard = v
+                if infoCardSG then infoCardSG.Enabled = v end
+                scheduleSave()
+            end,
+        })
+        InfoBox:CreateButton({
+            Name = "Refresh Card Now",
+            Desc = "Force update",
+            Callback = function()
+                if infoCardUI and infoCardUI.update then pcall(function() infoCardUI.update(S.target) end) end
+                notify({ Title = "Card", Content = "Refreshed", Type = "success" })
+            end,
+        })
 
-ActionsBox:CreateButton({
-    Name = "Refresh List",
-    Callback = function()
-        refreshAllDropdowns()
-        notify({ Title = "List", Content = "Refreshed", Type = "success" })
-    end,
-})
-
-ActionsBox:CreateButton({
-    Name = "Kill Target",
-    Callback = function()
-        if S.killInProgress then notify({ Title = "Kill", Content = "Busy", Type = "warning" }) return end
-        if not S.target then notify({ Title = "Kill", Content = "Select target", Type = "warning" }) return end
-        task.spawn(function()
-            local ok = dispatchKill(S.target)
-            notify({ Title = "Kill", Content = ok and ("Killed " .. S.target.Name) or "Failed", Type = ok and "success" or "error", Duration = 8 })
-        end)
-    end,
-})
-
-ActionsBox:CreateButton({
-    Name = "Bring Target",
-    Callback = function()
-        if S.killInProgress or not S.target then return end
-        task.spawn(function()
-            local ok = bringCouchSweep(S.target)
-            notify({ Title = "Bring", Content = ok and (S.target.Name .. " brought") or "Failed", Type = ok and "success" or "warning" })
-        end)
-    end,
-})
-
-ActionsBox:CreateButton({
-    Name = "House Ban Kill",
-    Callback = function()
-        if not S.target then notify({ Title = "House Ban", Content = "Select target", Type = "warning" }) return end
-        task.spawn(function() houseBanKill(S.target.Name) end)
-    end,
-})
-
-ActionsBox:CreateButton({
-    Name = "Teleport to Target",
-    Callback = function()
-        local t = S.target local r = hrp()
-        if t and t.Character and r then
-            local tr = t.Character:FindFirstChild("HumanoidRootPart")
-            if tr then r.CFrame = tr.CFrame * CFrame.new(0, 0, 4) end
-        end
-    end,
-})
-
-ActionsBox:CreateToggle({
-    Name = "View Target",
-    Flag = "view",
-    Callback = function(v)
-        setLoop("view", v, RunService.Heartbeat, function()
-            if not S.target or not S.target.Character then return end
-            local th = S.target.Character:FindFirstChildOfClass("Humanoid")
-            if th and Cam and Cam.CameraSubject ~= th then
-                Cam.CameraSubject = th
-                Cam.CameraType = Enum.CameraType.Custom
-            end
-        end)
-        if not v then
-            local h = hum()
-            if Cam and h then pcall(function() Cam.CameraSubject = h end) end
-        end
-    end,
-})
-
-ActionsBox:CreateToggle({
-    Name = "Auto Apply Tool on Click",
-    Flag = "autoApply",
-    CurrentValue = S.autoApplyTool,
-    Callback = function(v) S.autoApplyTool = v scheduleSave() end,
-})
-
-ActionsBox:CreateDropdown({
-    Name = "Click Method",
-    Options = { "Door", "Ball", "Couch", "Boat", "Bus", "HouseBan" },
-    Default = S.clickMethod,
-    Callback = function(v) S.clickMethod = tostring(v) scheduleSave() end,
-})
-
-KillBox:CreateDropdown({
-    Name = "Kill Method",
-    Options = { "SoccerBall", "Couch", "Boat", "Bus" },
-    Default = S.killMethod,
-    Callback = function(v) S.killMethod = tostring(v) scheduleSave() end,
-})
-
-KillBox:CreateButton({
-    Name = "Kill All",
-    Callback = function()
-        if S.killInProgress then return end
-        task.spawn(function()
-            local n, k = 0, 0
-            for _, p in ipairs(Players:GetPlayers()) do
-                if p ~= LP and p.Character then
-                    local h = p.Character:FindFirstChildOfClass("Humanoid")
-                    if h and h.Health > 0 then
-                        local lh = hum()
-                        if not lh or lh.Health <= 0 then break end
-                        n = n + 1
-                        if dispatchKill(p) then k = k + 1 end
-                        task.wait(0.5)
+        local ActionsBox = TargetTab:CreateGroupbox({ Name = "Actions", Side = "Right" })
+        targetDropdown = ActionsBox:CreateDropdown({
+            Name = "Select Target",
+            Desc = "Choose player",
+            Options = buildPlayerList(),
+            Default = "(none)",
+            Callback = function(v)
+                S.target = Players:FindFirstChild(tostring(v))
+                scheduleSave()
+            end,
+        })
+        ActionsBox:CreateButton({ Name = "Refresh List", Desc = "Reload dropdown", Callback = function() refreshAllDropdowns() notify({ Title = "List", Content = "Refreshed", Type = "success" }) end })
+        ActionsBox:CreateButton({
+            Name = "Kill Target",
+            Desc = "Kill selected player",
+            Callback = function()
+                if S.killInProgress then notify({ Title = "Kill", Content = "Busy", Type = "warning" }) return end
+                if not S.target then notify({ Title = "Kill", Content = "Select target", Type = "warning" }) return end
+                task.spawn(function()
+                    local ok = dispatchKill(S.target)
+                    notify({ Title = "Kill", Content = ok and ("Killed " .. S.target.Name) or "Failed", Type = ok and "success" or "error", Duration = 8 })
+                end)
+            end,
+        })
+        ActionsBox:CreateButton({
+            Name = "Bring Target",
+            Desc = "Bring to you",
+            Callback = function()
+                if S.killInProgress or not S.target then return end
+                task.spawn(function()
+                    local ok = bringCouchSweep(S.target)
+                    notify({ Title = "Bring", Content = ok and (S.target.Name .. " brought") or "Failed", Type = ok and "success" or "warning" })
+                end)
+            end,
+        })
+        ActionsBox:CreateButton({
+            Name = "House Ban Kill",
+            Desc = "Ban from your house",
+            Callback = function()
+                if not S.target then notify({ Title = "House Ban", Content = "Select target", Type = "warning" }) return end
+                task.spawn(function() houseBanKill(S.target.Name) end)
+            end,
+        })
+        ActionsBox:CreateButton({
+            Name = "Teleport to Target",
+            Desc = "TP near target",
+            Callback = function()
+                local t = S.target local r = hrp()
+                if t and t.Character and r then
+                    local tr = t.Character:FindFirstChild("HumanoidRootPart")
+                    if tr then r.CFrame = tr.CFrame * CFrame.new(0, 0, 4) end
+                end
+            end,
+        })
+        ActionsBox:CreateToggle({
+            Name = "View Target",
+            Desc = "Spectate selected",
+            Flag = "view",
+            CurrentValue = false,
+            Callback = function(v)
+                setLoop("view", v, RunService.Heartbeat, function()
+                    if not S.target or not S.target.Character then return end
+                    local th = S.target.Character:FindFirstChildOfClass("Humanoid")
+                    if th and Cam and Cam.CameraSubject ~= th then
+                        Cam.CameraSubject = th
+                        Cam.CameraType = Enum.CameraType.Custom
                     end
+                end)
+                if not v then
+                    local h = hum()
+                    if Cam and h then pcall(function() Cam.CameraSubject = h end) end
                 end
-            end
-            if n > 0 then notify({ Title = "Kill All", Content = k .. "/" .. n .. " killed", Type = "warning" }) end
-        end)
-    end,
-})
+            end,
+        })
 
-KillBox:CreateButton({
-    Name = "Show Last Log",
-    Callback = function() notify({ Title = "Last", Content = S.lastLog ~= "" and S.lastLog or "(empty)", Type = "info", Duration = 10 }) end,
-})
+        local KillBox = TargetTab:CreateGroupbox({ Name = "Kill Control", Side = "Left" })
+        KillBox:CreateDropdown({
+            Name = "Kill Method",
+            Desc = "How to kill",
+            Options = { "SoccerBall", "Couch", "Boat", "Bus" },
+            Default = S.killMethod,
+            Callback = function(v) S.killMethod = tostring(v) scheduleSave() end,
+        })
+        KillBox:CreateDropdown({
+            Name = "Click Method",
+            Desc = "What click does",
+            Options = { "Door", "Ball", "Couch", "Boat", "Bus", "HouseBan" },
+            Default = S.clickMethod,
+            Callback = function(v) S.clickMethod = tostring(v) scheduleSave() end,
+        })
+        KillBox:CreateToggle({
+            Name = "Auto Apply Tool on Click",
+            Desc = "Click player = attack",
+            Flag = "autoApply",
+            CurrentValue = S.autoApplyTool,
+            Callback = function(v) S.autoApplyTool = v scheduleSave() end,
+        })
+        KillBox:CreateButton({
+            Name = "Kill All",
+            Desc = "Kill everyone",
+            Callback = function()
+                if S.killInProgress then return end
+                task.spawn(function()
+                    local n, k = 0, 0
+                    for _, p in ipairs(Players:GetPlayers()) do
+                        if p ~= LP and p.Character then
+                            local h = p.Character:FindFirstChildOfClass("Humanoid")
+                            if h and h.Health > 0 then
+                                local lh = hum()
+                                if not lh or lh.Health <= 0 then break end
+                                n = n + 1
+                                if dispatchKill(p) then k = k + 1 end
+                                task.wait(0.5)
+                            end
+                        end
+                    end
+                    if n > 0 then notify({ Title = "Kill All", Content = k .. "/" .. n .. " killed", Type = "warning" }) end
+                end)
+            end,
+        })
+        KillBox:CreateButton({ Name = "Show Last Log", Desc = "Last operation", Callback = function() notify({ Title = "Last", Content = S.lastLog ~= "" and S.lastLog or "(empty)", Type = "info", Duration = 10 }) end })
+        KillBox:CreateButton({ Name = "Show Full Log", Desc = "All logs", Callback = function() notify({ Title = "Full Log", Content = #S.killLog > 0 and table.concat(S.killLog, "\n") or "(empty)", Type = "info", Duration = 15 }) end })
+        KillBox:CreateButton({ Name = "Clear Log", Desc = "Reset log", Callback = function() table.clear(S.killLog) S.lastLog = "" notify({ Title = "Log", Content = "Cleared", Type = "success" }) end })
+    end, "TargetTab")
+end
 
-local CopyBox = HouseTab:CreateGroupbox({ Name = "Copy House", Side = "Left" })
-local HouseBox = HouseTab:CreateGroupbox({ Name = "House Controls", Side = "Right" })
+if HouseTab then
+    safeRun(function()
+        local CopyBox = HouseTab:CreateGroupbox({ Name = "Copy House", Side = "Left" })
+        houseCopyTarget = CopyBox:CreateDropdown({
+            Name = "Copy From Target",
+            Desc = "Player to copy from",
+            Options = buildPlayerList(),
+            Default = S.copyTargetName or "(none)",
+            Callback = function(v) S.copyTargetName = tostring(v) scheduleSave() end,
+        })
+        CopyBox:CreateButton({ Name = "Refresh List", Desc = "Reload dropdown", Callback = function() refreshAllDropdowns() notify({ Title = "List", Content = "Refreshed", Type = "success" }) end })
+        CopyBox:CreateButton({ Name = "Copy Target House", Desc = "Copy selected player's house", Callback = function() copyHouse(S.copyTargetName) end })
+        CopyBox:CreateButton({ Name = "Copy Nearby House", Desc = "Copy nearest player's house", Callback = function() copyHouse("NEARBY") end })
+        CopyBox:CreateButton({ Name = "Copy Random House", Desc = "Copy random player's house", Callback = function() copyHouse("RANDOM") end })
 
-houseCopyTarget = CopyBox:CreateDropdown({
-    Name = "Copy From Target",
-    Options = buildPlayerList(),
-    Default = S.copyTargetName or "(none)",
-    Callback = function(v) S.copyTargetName = tostring(v) scheduleSave() end,
-})
+        local HouseBox = HouseTab:CreateGroupbox({ Name = "House Controls", Side = "Right" })
+        HouseBox:CreateButton({ Name = "Curtains", Desc = "Toggle curtains", Callback = function() local r = getHouseR() if r then pcall(function() r:FireServer("Curtains") end) end end })
+        HouseBox:CreateButton({ Name = "Lock Doors", Desc = "Lock/unlock", Callback = function() local r = getHouseR() if r then pcall(function() r:FireServer("LockDoors") end) end end })
+        HouseBox:CreateButton({ Name = "Garage Door", Desc = "Toggle garage", Callback = function() local r = getHouseR() if r then pcall(function() r:FireServer("GarageDoor") end) end end })
+        HouseBox:CreateButton({ Name = "Fire ON", Desc = "Enable fireplace", Callback = function() local r = getHouseR() if r then pcall(function() r:FireServer("PlayerWantsFireOnFirePassNotShowingAnyone") end) end end })
+        HouseBox:CreateButton({ Name = "Sell House", Desc = "Sell current house", Callback = function() local r = getHouseChoiceR() if r then pcall(function() r:FireServer("PlayerSellHouse") end) end end })
+        HouseBox:CreateButton({
+            Name = "TP to My House",
+            Desc = "Teleport home",
+            Callback = function()
+                local lots = workspace:FindFirstChild("001_Lots")
+                if not lots then return end
+                local house = lots:FindFirstChild(LP.Name .. "House")
+                if not house then notify({ Title = "House", Content = "No house", Type = "warning" }) return end
+                local sp = house:FindFirstChild("HouseSpawnPosition")
+                if sp then
+                    local r = hrp()
+                    if r then r.CFrame = CFrame.new(sp.Position) notify({ Title = "House", Content = "TP home", Type = "success" }) end
+                end
+            end,
+        })
+        HouseBox:CreateButton({
+            Name = "Visit Target House",
+            Desc = "TP to target's house",
+            Callback = function()
+                local t = S.target
+                if not t then notify({ Title = "Visit", Content = "Select target first", Type = "warning" }) return end
+                local lots = workspace:FindFirstChild("001_Lots")
+                if not lots then return end
+                local house = lots:FindFirstChild(t.Name .. "House")
+                if not house then notify({ Title = "Visit", Content = "Target has no house", Type = "warning" }) return end
+                local sp = house:FindFirstChild("HouseSpawnPosition")
+                if sp then
+                    local r = hrp()
+                    if r then r.CFrame = CFrame.new(sp.Position) notify({ Title = "Visit", Content = "TP to " .. t.Name .. "'s house", Type = "success" }) end
+                end
+            end,
+        })
+        HouseBox:CreateButton({
+            Name = "Remove House Ban",
+            Desc = "Try to unban self",
+            Callback = function()
+                local re, ch = getHouseR(), getHouseChoiceR()
+                for _, a in ipairs({ { re, { "UnbanHouse" } }, { re, { "RemoveHouseBan" } }, { re, { "Unban" } }, { ch, { "UnbanHouse" } }, { ch, { "RemoveHouseBan" } } }) do
+                    if a[1] then pcall(function() a[1]:FireServer(unpack(a[2])) end) end
+                end
+                notify({ Title = "House Ban", Content = "Unban attempted", Type = "success" })
+            end,
+        })
+    end, "HouseTab")
+end
 
-CopyBox:CreateButton({ Name = "Refresh List", Callback = function() refreshAllDropdowns() notify({ Title = "List", Content = "Refreshed", Type = "success" }) end })
-CopyBox:CreateButton({ Name = "Copy Target House", Callback = function() copyHouse(S.copyTargetName) end })
-CopyBox:CreateButton({ Name = "Copy Nearby House", Callback = function() copyHouse("NEARBY") end })
-CopyBox:CreateButton({ Name = "Copy Random House", Callback = function() copyHouse("RANDOM") end })
+if PlayerTab then
+    safeRun(function()
+        local MoveBox = PlayerTab:CreateGroupbox({ Name = "Movement", Side = "Left" })
+        MoveBox:CreateInput({
+            Name = "Speed (16-250)",
+            Desc = "Walk speed",
+            Default = tostring(S.spd),
+            Callback = function(v)
+                local n = tonumber(v)
+                if n then S.spd = math.clamp(math.floor(n), 16, 250) scheduleSave() end
+            end,
+        })
+        MoveBox:CreateToggle({ Name = "Enable Speed", Desc = "Apply speed", Flag = "spdEn", CurrentValue = S.spdEn, Callback = function(v) S.spdEn = v scheduleSave() end })
+        MoveBox:CreateInput({
+            Name = "Jump (50-500)",
+            Desc = "Jump power",
+            Default = tostring(S.jmp),
+            Callback = function(v)
+                local n = tonumber(v)
+                if n then S.jmp = math.clamp(math.floor(n), 50, 500) scheduleSave() end
+            end,
+        })
+        MoveBox:CreateToggle({ Name = "Enable Jump", Desc = "Apply jump", Flag = "jmpEn", CurrentValue = S.jmpEn, Callback = function(v) S.jmpEn = v scheduleSave() end })
+        MoveBox:CreateInput({
+            Name = "Gravity (50-500)",
+            Desc = "World gravity",
+            Default = tostring(S.gravity),
+            Callback = function(v)
+                local n = tonumber(v)
+                if n then S.gravity = math.clamp(math.floor(n), 50, 500) scheduleSave() end
+            end,
+        })
+        MoveBox:CreateToggle({ Name = "Enable Gravity", Desc = "Apply gravity", Flag = "gravEn", CurrentValue = S.gravEn, Callback = function(v) S.gravEn = v scheduleSave() end })
+        MoveBox:CreateButton({
+            Name = "Reset All",
+            Desc = "Reset movement",
+            Callback = function()
+                S.spd = 16 S.spdEn = false S.jmp = 50 S.jmpEn = false S.gravity = 196.2 S.gravEn = false
+                workspace.Gravity = 196.2
+                local h = hum()
+                if h then h.WalkSpeed = 16 h.UseJumpPower = true h.JumpPower = 50 end
+                scheduleSave()
+                notify({ Title = "Reset", Content = "Movement reset", Type = "success" })
+            end,
+        })
+        MoveBox:CreateToggle({ Name = "Infinite Jump", Desc = "Jump forever", Flag = "infJump", CurrentValue = S.infJump, Callback = function(v) S.infJump = v scheduleSave() end })
+        MoveBox:CreateToggle({
+            Name = "Noclip",
+            Desc = "Walk through walls",
+            Flag = "noclip",
+            CurrentValue = S.noclip,
+            Callback = function(v)
+                S.noclip = v
+                if S.noclipConn then pcall(function() S.noclipConn:Disconnect() end) S.noclipConn = nil end
+                if v then
+                    S.noclipConn = RunService.Stepped:Connect(function()
+                        local c = char() if not c then return end
+                        for _, part in ipairs(c:GetDescendants()) do
+                            if part:IsA("BasePart") then pcall(function() part.CanCollide = false end) end
+                        end
+                    end)
+                    addConn(S.noclipConn)
+                else
+                    local c = char()
+                    if c then for _, p in ipairs(c:GetDescendants()) do if p:IsA("BasePart") then pcall(function() p.CanCollide = true end) end end end
+                end
+                scheduleSave()
+            end,
+        })
 
-HouseBox:CreateButton({ Name = "Curtains", Callback = function() local r = getHouseR() if r then pcall(function() r:FireServer("Curtains") end) end end })
-HouseBox:CreateButton({ Name = "Lock Doors", Callback = function() local r = getHouseR() if r then pcall(function() r:FireServer("LockDoors") end) end end })
-HouseBox:CreateButton({ Name = "Garage Door", Callback = function() local r = getHouseR() if r then pcall(function() r:FireServer("GarageDoor") end) end end })
-HouseBox:CreateButton({ Name = "Fire ON", Callback = function() local r = getHouseR() if r then pcall(function() r:FireServer("PlayerWantsFireOnFirePassNotShowingAnyone") end) end end })
-HouseBox:CreateButton({ Name = "Sell House", Callback = function() local r = getHouseChoiceR() if r then pcall(function() r:FireServer("PlayerSellHouse") end) end end })
-HouseBox:CreateButton({
-    Name = "TP to My House",
-    Callback = function()
-        local lots = workspace:FindFirstChild("001_Lots")
-        if not lots then return end
-        local house = lots:FindFirstChild(LP.Name .. "House")
-        if not house then notify({ Title = "House", Content = "No house", Type = "warning" }) return end
-        local sp = house:FindFirstChild("HouseSpawnPosition")
-        if sp then
+        local FlyBox = PlayerTab:CreateGroupbox({ Name = "Fly / Car", Side = "Right" })
+        FlyBox:CreateSlider({ Name = "Fly Speed (1-99)", Desc = "Multiplier", Min = 1, Max = 99, Default = S.flySpd, Callback = function(v) S.flySpd = math.floor(v) scheduleSave() end })
+        FlyBox:CreateToggle({ Name = "Fly", Desc = "Free flight", Flag = "fly", CurrentValue = S.fly, Callback = function(v) S.fly = v syncFly() scheduleSave() end })
+        FlyBox:CreateToggle({ Name = "Car Fly", Desc = "Fly seated in vehicle", Flag = "carFly", CurrentValue = S.carFly, Callback = function(v) S.carFly = v syncCarFly() scheduleSave() end })
+        FlyBox:CreateSlider({ Name = "Car Speed", Desc = "Vehicle speed", Min = 20, Max = 400, Default = S.carSpd, Callback = function(v) S.carSpd = v scheduleSave() end })
+
+        local TPBox = PlayerTab:CreateGroupbox({ Name = "Teleport", Side = "Right" })
+        local function tpTo(x, y, z, n)
             local r = hrp()
-            if r then r.CFrame = CFrame.new(sp.Position) notify({ Title = "House", Content = "TP home", Type = "success" }) end
+            if r then
+                if y < -40 then S.allowVoid = os.clock() + 3 end
+                r.CFrame = CFrame.new(x, y, z)
+                notify({ Title = "TP", Content = n or "Done", Type = "success" })
+            end
         end
-    end,
-})
-
-local FlingBox = FlingTab:CreateGroupbox({ Name = "Fling Methods", Side = "Left" })
-
-FlingBox:CreateButton({
-    Name = "Fling Ball Target",
-    Callback = function()
-        if not S.target then notify({ Title = "Fling", Content = "Select target", Type = "warning" }) return end
-        task.spawn(function() killBallSweep(S.target) end)
-    end,
-})
-FlingBox:CreateButton({
-    Name = "Fling Couch Target",
-    Callback = function()
-        if not S.target then notify({ Title = "Fling", Content = "Select target", Type = "warning" }) return end
-        task.spawn(function() killCouchSweep(S.target) end)
-    end,
-})
-FlingBox:CreateButton({
-    Name = "Fling Boat Target",
-    Callback = function()
-        if not S.target then notify({ Title = "Fling", Content = "Select target", Type = "warning" }) return end
-        task.spawn(function() killBoatFling(S.target) end)
-    end,
-})
-FlingBox:CreateButton({
-    Name = "Fling Bus Target",
-    Callback = function()
-        if not S.target then notify({ Title = "Fling", Content = "Select target", Type = "warning" }) return end
-        task.spawn(function() killBusFling(S.target) end)
-    end,
-})
-
-FlingBox:CreateButton({
-    Name = "Fling All - Ball",
-    Callback = function()
-        task.spawn(function()
-            for _, p in ipairs(Players:GetPlayers()) do
-                if p ~= LP and p.Character then killBallSweep(p) task.wait(0.3) end
-            end
-        end)
-    end,
-})
-FlingBox:CreateButton({
-    Name = "Fling All - Couch",
-    Callback = function()
-        task.spawn(function()
-            for _, p in ipairs(Players:GetPlayers()) do
-                if p ~= LP and p.Character then killCouchSweep(p) task.wait(0.3) end
-            end
-        end)
-    end,
-})
-FlingBox:CreateButton({
-    Name = "Fling All - Boat",
-    Callback = function()
-        task.spawn(function()
-            for _, p in ipairs(Players:GetPlayers()) do
-                if p ~= LP and p.Character then killBoatFling(p) task.wait(0.3) end
-            end
-        end)
-    end,
-})
-FlingBox:CreateButton({
-    Name = "Fling All - Bus",
-    Callback = function()
-        task.spawn(function()
-            for _, p in ipairs(Players:GetPlayers()) do
-                if p ~= LP and p.Character then killBusFling(p) task.wait(0.3) end
-            end
-        end)
-    end,
-})
-
-local MoveBox = PlayerTab:CreateGroupbox({ Name = "Movement", Side = "Left" })
-local FlyBox = PlayerTab:CreateGroupbox({ Name = "Fly / Car", Side = "Right" })
-
-MoveBox:CreateInput({
-    Name = "Speed (16-250)",
-    Default = tostring(S.spd),
-    Callback = function(v)
-        local n = tonumber(v)
-        if n then S.spd = math.clamp(math.floor(n), 16, 250) scheduleSave() end
-    end,
-})
-MoveBox:CreateToggle({ Name = "Enable Speed", Flag = "spdEn", CurrentValue = S.spdEn, Callback = function(v) S.spdEn = v scheduleSave() end })
-
-MoveBox:CreateInput({
-    Name = "Jump (50-500)",
-    Default = tostring(S.jmp),
-    Callback = function(v)
-        local n = tonumber(v)
-        if n then S.jmp = math.clamp(math.floor(n), 50, 500) scheduleSave() end
-    end,
-})
-MoveBox:CreateToggle({ Name = "Enable Jump", Flag = "jmpEn", CurrentValue = S.jmpEn, Callback = function(v) S.jmpEn = v scheduleSave() end })
-
-MoveBox:CreateInput({
-    Name = "Gravity (50-500)",
-    Default = tostring(S.gravity),
-    Callback = function(v)
-        local n = tonumber(v)
-        if n then S.gravity = math.clamp(math.floor(n), 50, 500) scheduleSave() end
-    end,
-})
-MoveBox:CreateToggle({ Name = "Enable Gravity", Flag = "gravEn", CurrentValue = S.gravEn, Callback = function(v) S.gravEn = v scheduleSave() end })
-
-MoveBox:CreateButton({
-    Name = "Reset All",
-    Callback = function()
-        S.spd = 16 S.spdEn = false S.jmp = 50 S.jmpEn = false S.gravity = 196.2 S.gravEn = false
-        workspace.Gravity = 196.2
-        local h = hum()
-        if h then h.WalkSpeed = 16 h.UseJumpPower = true h.JumpPower = 50 end
-        scheduleSave()
-        notify({ Title = "Reset", Content = "Movement reset", Type = "success" })
-    end,
-})
-
-MoveBox:CreateToggle({ Name = "Infinite Jump", Flag = "infJump", CurrentValue = S.infJump, Callback = function(v) S.infJump = v scheduleSave() end })
-
-MoveBox:CreateToggle({
-    Name = "Noclip",
-    Flag = "noclip",
-    CurrentValue = S.noclip,
-    Callback = function(v)
-        S.noclip = v
-        if S.noclipConn then pcall(function() S.noclipConn:Disconnect() end) S.noclipConn = nil end
-        if v then
-            S.noclipConn = RunService.Stepped:Connect(function()
-                local c = char() if not c then return end
-                for _, part in ipairs(c:GetDescendants()) do
-                    if part:IsA("BasePart") then pcall(function() part.CanCollide = false end) end
+        for _, t in ipairs({
+            { "Spawn", 4, 4, 2 }, { "Hospital", -309, 4, 71 }, { "Criminal Base", -119, -28, 235 },
+            { "Agency Base", 178, 3, -427 }, { "Portal Agency", 672, 4, -296 }, { "Electric", 236, 4, 829 },
+            { "Above School", -370, 50, 173 }, { "Above Hotel", 233, 38, 214 }, { "Apartment", -8, 20, -161 },
+            { "Top of Mall", 144, 41, -148 }, { "Mountain", -670, 251, 765 }, { "Bank", -6, 18, 269 },
+            { "Secret (Void)", 505, -75, 143 }, { "Mansion", -350, 45, -124 }, { "Police", -151, 22, 8 },
+        }) do
+            TPBox:CreateButton({ Name = t[1], Desc = "TP to " .. t[1], Callback = function() tpTo(t[2], t[3], t[4], t[1]) end })
+        end
+        TPBox:CreateButton({
+            Name = "Save Position",
+            Desc = "Store current location",
+            Callback = function()
+                local r = hrp()
+                if r then
+                    S.savedPos = r.CFrame
+                    notify({ Title = "Saved", Content = "Location stored", Type = "success" })
                 end
-            end)
-            addConn(S.noclipConn)
-        else
-            local c = char()
-            if c then for _, p in ipairs(c:GetDescendants()) do if p:IsA("BasePart") then pcall(function() p.CanCollide = true end) end end end
-        end
-        scheduleSave()
-    end,
-})
+            end,
+        })
+        TPBox:CreateButton({
+            Name = "TP to Saved",
+            Desc = "Back to saved position",
+            Callback = function()
+                local r = hrp()
+                if r and S.savedPos then
+                    if S.savedPos.Position.Y < -40 then S.allowVoid = os.clock() + 3 end
+                    r.CFrame = S.savedPos
+                    notify({ Title = "TP", Content = "Back to saved", Type = "success" })
+                else
+                    notify({ Title = "TP", Content = "No saved position", Type = "warning" })
+                end
+            end,
+        })
+    end, "PlayerTab")
+end
 
-FlyBox:CreateSlider({ Name = "Fly Speed (1-99)", Min = 1, Max = 99, Default = S.flySpd, Callback = function(v) S.flySpd = math.floor(v) scheduleSave() end })
-FlyBox:CreateToggle({ Name = "Fly", Flag = "fly", CurrentValue = S.fly, Callback = function(v) S.fly = v syncFly() scheduleSave() end })
-FlyBox:CreateToggle({ Name = "Car Fly", Flag = "carFly", CurrentValue = S.carFly, Callback = function(v) S.carFly = v syncCarFly() scheduleSave() end })
-FlyBox:CreateSlider({ Name = "Car Speed", Min = 20, Max = 400, Default = S.carSpd, Callback = function(v) S.carSpd = v scheduleSave() end })
+if AvatarTab then
+    safeRun(function()
+        local AvBox = AvatarTab:CreateGroupbox({ Name = "Colors + Effects", Side = "Left" })
+        AvBox:CreateToggle({ Name = "Hair RGB", Desc = "Cycling hair colors", Flag = "hairRGB", CurrentValue = S.hairRGB, Callback = function(v) S.hairRGB = v scheduleSave() end })
+        AvBox:CreateToggle({ Name = "Skin RGB", Desc = "Cycling body colors", Flag = "skinRGB", CurrentValue = S.skinRGB, Callback = function(v) S.skinRGB = v scheduleSave() end })
+        AvBox:CreateToggle({ Name = "Auto Name Change", Desc = "Change name rapidly", Flag = "autoName", CurrentValue = S.autoName, Callback = function(v) S.autoName = v scheduleSave() end })
+        AvBox:CreateToggle({ Name = "Auto Fire (Self)", Desc = "Fire on character", Flag = "autoFire", CurrentValue = S.autoFire, Callback = function(v) S.autoFire = v scheduleSave() end })
+        AvBox:CreateToggle({ Name = "Auto Fire (House)", Desc = "Fire on house", Flag = "autoFireHouse", CurrentValue = S.autoFireHouse, Callback = function(v) S.autoFireHouse = v scheduleSave() end })
 
-local AvBox = AvatarTab:CreateGroupbox({ Name = "Colors + Effects", Side = "Left" })
-local InvisBox = AvatarTab:CreateGroupbox({ Name = "Invisibility", Side = "Right" })
-
-local BODY_COLORS = { "Bright red", "Lime green", "Bright blue", "Bright yellow", "Bright cyan", "Hot pink", "Royal purple" }
-local HAIR_COLORS = {
-    Color3.fromRGB(255, 255, 0), Color3.fromRGB(0, 0, 255), Color3.fromRGB(255, 0, 255),
-    Color3.fromRGB(255, 255, 255), Color3.fromRGB(0, 255, 0), Color3.fromRGB(128, 0, 255),
-    Color3.fromRGB(255, 165, 0), Color3.fromRGB(0, 255, 255),
-}
-
-AvBox:CreateToggle({ Name = "Hair RGB", Flag = "hairRGB", CurrentValue = S.hairRGB, Callback = function(v) S.hairRGB = v scheduleSave() end })
-AvBox:CreateToggle({ Name = "Skin RGB", Flag = "skinRGB", CurrentValue = S.skinRGB, Callback = function(v) S.skinRGB = v scheduleSave() end })
-AvBox:CreateToggle({ Name = "Auto Name Change", Flag = "autoName", CurrentValue = S.autoName, Callback = function(v) S.autoName = v scheduleSave() end })
-AvBox:CreateToggle({ Name = "Auto Fire (Self)", Flag = "autoFire", CurrentValue = S.autoFire, Callback = function(v) S.autoFire = v scheduleSave() end })
-AvBox:CreateToggle({ Name = "Auto Fire (House)", Flag = "autoFireHouse", CurrentValue = S.autoFireHouse, Callback = function(v) S.autoFireHouse = v scheduleSave() end })
-
-InvisBox:CreateToggle({
-    Name = "Invisibility (FE)",
-    Flag = "invis",
-    CurrentValue = S.invis,
-    Callback = function(v)
-        S.invis = v
-        if v then
-            local bodyR = getBodyInvR()
-            if bodyR then pcall(function() bodyR:InvokeServer({{ 102344834840946, 70400527171038, 0, 0, 0, 0 }}) end) end
-            local wearR = getWearR()
-            if wearR then pcall(function() wearR:InvokeServer(111858803548721) end) end
-            if char() and char():FindFirstChildOfClass("Humanoid") then
-                local desc = char().Humanoid.HumanoidDescription
-                for _, field in ipairs({ "BackAccessory", "FaceAccessory", "FrontAccessory", "NeckAccessory", "HatAccessory", "HairAccessory", "ShouldersAccessory", "WaistAccessory", "GraphicTShirt" }) do
-                    local v2 = desc[field]
-                    if type(v2) == "string" then
-                        for id in string.gmatch(v2, "%d+") do
-                            task.spawn(function()
-                                if wearR then pcall(function() wearR:InvokeServer(tonumber(id)) end) end
-                            end)
+        local InvisBox = AvatarTab:CreateGroupbox({ Name = "Invisibility", Side = "Right" })
+        InvisBox:CreateToggle({
+            Name = "Invisibility (FE)",
+            Desc = "Full server invisibility",
+            Flag = "invis",
+            CurrentValue = S.invis,
+            Callback = function(v)
+                S.invis = v
+                if v then
+                    local bodyR = getBodyInvR()
+                    if bodyR then pcall(function() bodyR:InvokeServer({{ 102344834840946, 70400527171038, 0, 0, 0, 0 }}) end) end
+                    local wearR = getWearR()
+                    if wearR then pcall(function() wearR:InvokeServer(111858803548721) end) end
+                    if char() and char():FindFirstChildOfClass("Humanoid") then
+                        local desc = char().Humanoid.HumanoidDescription
+                        for _, field in ipairs({ "BackAccessory", "FaceAccessory", "FrontAccessory", "NeckAccessory", "HatAccessory", "HairAccessory", "ShouldersAccessory", "WaistAccessory", "GraphicTShirt" }) do
+                            local v2 = desc[field]
+                            if type(v2) == "string" then
+                                for id in string.gmatch(v2, "%d+") do
+                                    task.spawn(function()
+                                        if wearR then pcall(function() wearR:InvokeServer(tonumber(id)) end) end
+                                    end)
+                                end
+                            end
                         end
                     end
                 end
-            end
+                scheduleSave()
+            end,
+        })
+
+        local NameBox = AvatarTab:CreateGroupbox({ Name = "Name Repetition", Side = "Left" })
+        NameBox:CreateInput({ Name = "Name 1", Desc = "First name", Default = S.name1, Callback = function(v) S.name1 = v scheduleSave() end })
+        NameBox:CreateInput({ Name = "Name 2", Desc = "Second name", Default = S.name2, Callback = function(v) S.name2 = v scheduleSave() end })
+        NameBox:CreateInput({ Name = "Name 3", Desc = "Third name", Default = S.name3, Callback = function(v) S.name3 = v scheduleSave() end })
+        NameBox:CreateSlider({ Name = "Repetition Speed", Desc = "Seconds between changes", Min = 0.2, Max = 5, Default = S.nameRepSpd, Callback = function(v) S.nameRepSpd = v scheduleSave() end })
+        NameBox:CreateToggle({ Name = "Repetition ON", Desc = "Cycle names", Flag = "nameRep", CurrentValue = S.nameRep, Callback = function(v) S.nameRep = v scheduleSave() end })
+
+        local SpeedBox = AvatarTab:CreateGroupbox({ Name = "Name / Bio Speed", Side = "Right" })
+        SpeedBox:CreateSlider({ Name = "Name Color Speed", Desc = "Cycling rate", Min = 0.1, Max = 5, Default = S.nameSpeed, Callback = function(v) S.nameSpeed = v scheduleSave() end })
+        SpeedBox:CreateSlider({ Name = "Bio Color Speed", Desc = "Cycling rate", Min = 0.1, Max = 5, Default = S.bioSpeed, Callback = function(v) S.bioSpeed = v scheduleSave() end })
+        SpeedBox:CreateToggle({ Name = "VIP Color (Name)", Desc = "Rainbow name", Flag = "vipColor", CurrentValue = S.vipColor, Callback = function(v) S.vipColor = v scheduleSave() end })
+    end, "AvatarTab")
+end
+
+if VisualsTab then
+    safeRun(function()
+        local ESPBox = VisualsTab:CreateGroupbox({ Name = "ESP", Side = "Left" })
+        ESPBox:CreateToggle({ Name = "ESP Highlight", Desc = "Colored body", Flag = "esp", CurrentValue = S.esp, Callback = function(v) S.esp = v scheduleSave() end })
+        ESPBox:CreateToggle({ Name = "ESP Name", Desc = "Name tags", Flag = "espName", CurrentValue = S.espName, Callback = function(v) S.espName = v scheduleSave() end })
+        ESPBox:CreateButton({ Name = "Color: Red", Desc = "ESP color", Callback = function() S.espCol = Color3.fromRGB(255, 80, 80) scheduleSave() end })
+        ESPBox:CreateButton({ Name = "Color: Green", Desc = "ESP color", Callback = function() S.espCol = Color3.fromRGB(80, 255, 80) scheduleSave() end })
+        ESPBox:CreateButton({ Name = "Color: Blue", Desc = "ESP color", Callback = function() S.espCol = Color3.fromRGB(80, 130, 255) scheduleSave() end })
+        ESPBox:CreateButton({ Name = "Color: Yellow", Desc = "ESP color", Callback = function() S.espCol = Color3.fromRGB(255, 255, 80) scheduleSave() end })
+
+        local EnvBox = VisualsTab:CreateGroupbox({ Name = "Environment", Side = "Right" })
+        EnvBox:CreateToggle({
+            Name = "Fullbright",
+            Desc = "Bright map",
+            Flag = "fullbright",
+            CurrentValue = S.fullbright,
+            Callback = function(v)
+                S.fullbright = v
+                if v then
+                    pcall(function() Light.Ambient = Color3.new(1, 1, 1) Light.OutdoorAmbient = Color3.new(1, 1, 1) Light.Brightness = 2 end)
+                else
+                    pcall(function() Light.Ambient = Color3.fromRGB(128, 128, 128) Light.OutdoorAmbient = Color3.fromRGB(128, 128, 128) Light.Brightness = 2 end)
+                end
+                scheduleSave()
+            end,
+        })
+        EnvBox:CreateToggle({
+            Name = "Invisible (Local)",
+            Desc = "Hide self locally",
+            Flag = "invLocal",
+            CurrentValue = false,
+            Callback = function(v)
+                local c = char()
+                if c then
+                    for _, d in ipairs(c:GetDescendants()) do
+                        if d:IsA("BasePart") or d:IsA("Decal") then pcall(function() d.LocalTransparencyModifier = v and 1 or 0 end) end
+                    end
+                end
+            end,
+        })
+    end, "VisualsTab")
+end
+
+if MusicTab then
+    safeRun(function()
+        local MusicCust = MusicTab:CreateGroupbox({ Name = "Car Music", Side = "Left" })
+        local carMusicId = ""
+        MusicCust:CreateInput({ Name = "Car Music ID", Desc = "Paste asset ID", Default = "", Callback = function(v) carMusicId = v end })
+        MusicCust:CreateButton({
+            Name = "Play",
+            Desc = "Play in car",
+            Callback = function()
+                if carMusicId ~= "" then
+                    local r = findRAny({ "1Player1sCa1r", "PlayersCar" })
+                    if r then pcall(function() r:FireServer("PickingCarMusicText", tostring(carMusicId)) end) end
+                end
+            end,
+        })
+
+        local HouseMusic = MusicTab:CreateGroupbox({ Name = "House Music", Side = "Right" })
+        local houseMusicId = ""
+        HouseMusic:CreateInput({ Name = "House Music ID", Desc = "Paste asset ID", Default = "", Callback = function(v) houseMusicId = v end })
+        HouseMusic:CreateButton({
+            Name = "Play",
+            Desc = "Play in house",
+            Callback = function()
+                if houseMusicId ~= "" then
+                    local r = getHouseR()
+                    if r then pcall(function() r:FireServer("PickingHouseMusicText", tostring(houseMusicId)) end) end
+                end
+            end,
+        })
+
+        local MusicSiren = MusicTab:CreateGroupbox({ Name = "Sirens", Side = "Left" })
+        for _, s in ipairs({ { "Sirene", "530137633" }, { "Siren Head", "5681392704" }, { "Alert", "1001651643" }, { "Nuke", "6525690145" }, { "WarGames", "4526853870" } }) do
+            MusicSiren:CreateButton({
+                Name = s[1],
+                Desc = "Play siren",
+                Callback = function()
+                    local r = findRAny({ "1Player1sCa1r", "PlayersCar" })
+                    if r then pcall(function() r:FireServer("PickingCarMusicText", tostring(s[2])) end) end
+                end,
+            })
         end
-        scheduleSave()
-    end,
-})
 
-local RepBox = NameTab:CreateGroupbox({ Name = "Name Repetition", Side = "Left" })
-local SpeedBox = NameTab:CreateGroupbox({ Name = "Name / Bio Speed", Side = "Right" })
+        local MusicSongs = MusicTab:CreateGroupbox({ Name = "Songs", Side = "Right" })
+        for _, s in ipairs({ { "Moskau", "135055100" }, { "Darkie", "7886361473" }, { "2 Guns", "17422075096" }, { "Bomba", "6896306675" }, { "Mafia", "6674211522" }, { "Torture", "147758746" }, { "Scary", "8325519723" }, { "CocaCola", "7944055563" }, { "Funny", "9094639541" } }) do
+            MusicSongs:CreateButton({
+                Name = s[1],
+                Desc = "Play song",
+                Callback = function()
+                    local r = findRAny({ "1Player1sCa1r", "PlayersCar" })
+                    if r then pcall(function() r:FireServer("PickingCarMusicText", tostring(s[2])) end) end
+                end,
+            })
+        end
+    end, "MusicTab")
+end
 
-RepBox:CreateInput({ Name = "Name 1", Default = S.name1, Callback = function(v) S.name1 = v scheduleSave() end })
-RepBox:CreateInput({ Name = "Name 2", Default = S.name2, Callback = function(v) S.name2 = v scheduleSave() end })
-RepBox:CreateInput({ Name = "Name 3", Default = S.name3, Callback = function(v) S.name3 = v scheduleSave() end })
-RepBox:CreateSlider({ Name = "Repetition Speed", Min = 0.2, Max = 5, Default = S.nameRepSpd, Callback = function(v) S.nameRepSpd = v scheduleSave() end })
-RepBox:CreateToggle({ Name = "Repetition ON", Flag = "nameRep", CurrentValue = S.nameRep, Callback = function(v) S.nameRep = v scheduleSave() end })
+if CarsTab then
+    safeRun(function()
+        local CarsBox = CarsTab:CreateGroupbox({ Name = "Spawn Vehicles", Side = "Left" })
+        for _, v in ipairs({ "RV", "FordGT", "FoodTruck", "CopSUV", "Van", "FireTruck", "Ambulance", "Bus", "CopUnderCoverSUV", "Challenger", "Jeep", "Cadillac", "GolfCart", "Horse", "SmartCar" }) do
+            CarsBox:CreateButton({
+                Name = v,
+                Desc = "Spawn " .. v,
+                Callback = function()
+                    local ok = spawnVehicle(v)
+                    notify({ Title = "Car", Content = ok and ("Spawned " .. v) or "Failed", Type = ok and "success" or "error" })
+                end,
+            })
+        end
+        local BoatBox = CarsTab:CreateGroupbox({ Name = "Boats + Extra", Side = "Right" })
+        BoatBox:CreateButton({ Name = "Military Boat", Desc = "Spawn boat", Callback = function() spawnBoat("MilitaryBoatFree") end })
+        BoatBox:CreateButton({ Name = "Delete All Vehicles", Desc = "Clean up", Callback = function() deleteVehicles() end })
+    end, "CarsTab")
+end
 
-SpeedBox:CreateSlider({ Name = "Name Color Speed", Min = 0.1, Max = 5, Default = S.nameSpeed, Callback = function(v) S.nameSpeed = v scheduleSave() end })
-SpeedBox:CreateSlider({ Name = "Bio Color Speed", Min = 0.1, Max = 5, Default = S.bioSpeed, Callback = function(v) S.bioSpeed = v scheduleSave() end })
-SpeedBox:CreateToggle({ Name = "VIP Color (Name)", Flag = "vipColor", CurrentValue = S.vipColor, Callback = function(v) S.vipColor = v scheduleSave() end })
+if TrollTab then
+    safeRun(function()
+        local FollowBox = TrollTab:CreateGroupbox({ Name = "Follow Target", Side = "Left" })
+        flingTargetDropdown = FollowBox:CreateDropdown({
+            Name = "Select Target",
+            Desc = "Choose target",
+            Options = buildPlayerList(),
+            Default = "(none)",
+            Callback = function(v) S.target = Players:FindFirstChild(tostring(v)) end,
+        })
+        FollowBox:CreateButton({ Name = "Refresh List", Desc = "Reload", Callback = function() refreshAllDropdowns() notify({ Title = "List", Content = "Refreshed", Type = "success" }) end })
+        FollowBox:CreateToggle({
+            Name = "Glue (Follow)",
+            Desc = "TP behind target",
+            Flag = "glue",
+            CurrentValue = false,
+            Callback = function(v)
+                setLoop("glue", v, RunService.Heartbeat, function()
+                    local t = S.target
+                    if not t or not t.Character then return end
+                    local tr = t.Character:FindFirstChild("HumanoidRootPart")
+                    local r = hrp()
+                    if tr and r then r.CFrame = tr.CFrame * CFrame.new(0, 0, 2) end
+                end)
+            end,
+        })
+        FollowBox:CreateToggle({
+            Name = "Headsit",
+            Desc = "Sit on head",
+            Flag = "headsit",
+            CurrentValue = false,
+            Callback = function(v)
+                setLoop("head", v, RunService.Heartbeat, function()
+                    local t = S.target
+                    if not t or not t.Character then return end
+                    local head = t.Character:FindFirstChild("Head")
+                    local r = hrp()
+                    if head and r then r.CFrame = head.CFrame * CFrame.new(0, 2.4, 0) end
+                end)
+            end,
+        })
 
-local ProtBox = MiscTab:CreateGroupbox({ Name = "Protection", Side = "Left" })
-local SetBox = MiscTab:CreateGroupbox({ Name = "Settings", Side = "Right" })
+        local FlingBox = TrollTab:CreateGroupbox({ Name = "Fling", Side = "Right" })
+        FlingBox:CreateButton({
+            Name = "Fling Couch Target",
+            Desc = "Couch fling selected",
+            Callback = function()
+                if not S.target then notify({ Title = "Fling", Content = "Select target", Type = "warning" }) return end
+                task.spawn(function() killCouchSweep(S.target) end)
+            end,
+        })
+        FlingBox:CreateButton({
+            Name = "Fling Ball Target",
+            Desc = "Ball fling selected",
+            Callback = function()
+                if not S.target then notify({ Title = "Fling", Content = "Select target", Type = "warning" }) return end
+                task.spawn(function() killBallSweep(S.target) end)
+            end,
+        })
+        FlingBox:CreateButton({
+            Name = "Fling Boat Target",
+            Desc = "Boat fling selected",
+            Callback = function()
+                if not S.target then notify({ Title = "Fling", Content = "Select target", Type = "warning" }) return end
+                task.spawn(function() killBoatFling(S.target) end)
+            end,
+        })
+        FlingBox:CreateButton({
+            Name = "Fling Bus Target",
+            Desc = "Bus fling selected",
+            Callback = function()
+                if not S.target then notify({ Title = "Fling", Content = "Select target", Type = "warning" }) return end
+                task.spawn(function() killBusFling(S.target) end)
+            end,
+        })
+        FlingBox:CreateButton({
+            Name = "Fling All - Couch",
+            Desc = "Couch everyone",
+            Callback = function()
+                task.spawn(function()
+                    for _, p in ipairs(Players:GetPlayers()) do
+                        if p ~= LP and p.Character then killCouchSweep(p) task.wait(0.3) end
+                    end
+                end)
+            end,
+        })
+        FlingBox:CreateButton({
+            Name = "Fling All - Ball",
+            Desc = "Ball everyone",
+            Callback = function()
+                task.spawn(function()
+                    for _, p in ipairs(Players:GetPlayers()) do
+                        if p ~= LP and p.Character then killBallSweep(p) task.wait(0.3) end
+                    end
+                end)
+            end,
+        })
+        FlingBox:CreateButton({
+            Name = "Fling All - Boat",
+            Desc = "Boat everyone",
+            Callback = function()
+                task.spawn(function()
+                    for _, p in ipairs(Players:GetPlayers()) do
+                        if p ~= LP and p.Character then killBoatFling(p) task.wait(0.3) end
+                    end
+                end)
+            end,
+        })
+        FlingBox:CreateButton({
+            Name = "Fling All - Bus",
+            Desc = "Bus everyone",
+            Callback = function()
+                task.spawn(function()
+                    for _, p in ipairs(Players:GetPlayers()) do
+                        if p ~= LP and p.Character then killBusFling(p) task.wait(0.3) end
+                    end
+                end)
+            end,
+        })
+    end, "TrollTab")
+end
 
-ProtBox:CreateToggle({ Name = "Anti-Void", Flag = "antiVoid", CurrentValue = S.antiVoid, Callback = function(v) S.antiVoid = v scheduleSave() end })
-ProtBox:CreateToggle({ Name = "Anti-Fling", Flag = "antiFling", CurrentValue = S.antiFling, Callback = function(v) S.antiFling = v scheduleSave() end })
-ProtBox:CreateButton({
-    Name = "Rejoin Server",
-    Callback = function()
-        pcall(function() TS:Teleport(game.PlaceId, LP) end)
-        notify({ Title = "Rejoin", Content = "Teleporting...", Type = "info" })
-    end,
-})
-ProtBox:CreateButton({
-    Name = "Fix Movement",
-    Callback = function()
-        local h, r = hum(), hrp()
-        if h then pcall(function() h.PlatformStand = false h.WalkSpeed = 16 h.UseJumpPower = true h.JumpPower = 50 h.AutoRotate = true end) end
-        if r then pcall(function() r.Anchored = false end) end
-        notify({ Title = "Movement", Content = "Fixed", Type = "success" })
-    end,
-})
+if TagsTab then
+    safeRun(function()
+        local TagsBox = TagsTab:CreateGroupbox({ Name = "Job Tags", Side = "Left" })
+        local customTag = "APEX"
+        local customTagId = ""
+        local selectedTag = "Admin 1"
+        local TAG_MAP = {
+            ["Admin 1"] = "782790468", ["Admin 2"] = "105095367", ["Normal VIP"] = "1292335373",
+            ["Mega VIP"] = "1255544221", ["Ultra VIP"] = "1292342698", ["VIP"] = "32578003",
+            ["Moderator"] = "415986666", ["Owner"] = "2980546857", ["Creator"] = "2497143214",
+            ["BH Logo"] = "6336646536", ["Pikachu"] = "1473416194", ["Hacker Face"] = "3284478282",
+            ["HD"] = "2821573888", ["Old Roblox"] = "148012526", ["Diamond"] = "4424298",
+        }
+        local tagNames = {}
+        for k in pairs(TAG_MAP) do table.insert(tagNames, k) end
+        TagsBox:CreateInput({ Name = "Custom Text", Desc = "Name shown", Default = "APEX", Callback = function(v) customTag = v ~= "" and v or "APEX" end })
+        TagsBox:CreateDropdown({ Name = "Select Tag", Desc = "Icon list", Options = tagNames, Default = "Admin 1", Callback = function(v) selectedTag = tostring(v) end })
+        TagsBox:CreateButton({
+            Name = "Apply Tag",
+            Desc = "Give job tag",
+            Callback = function()
+                local id = TAG_MAP[selectedTag]
+                if not id then return end
+                local ok = giveJob(id, customTag, true)
+                notify({ Title = "Tags", Content = ok and ("Applied " .. selectedTag) or "Failed", Type = ok and "success" or "error" })
+            end,
+        })
+        TagsBox:CreateInput({ Name = "Custom Image ID", Desc = "Asset ID", Default = "", Callback = function(v) customTagId = v end })
+        TagsBox:CreateButton({
+            Name = "Apply Custom Tag",
+            Desc = "Use custom ID",
+            Callback = function()
+                if customTagId == "" then return end
+                local ok = giveJob(customTagId, customTag, true)
+                notify({ Title = "Tags", Content = ok and "Applied" or "Failed", Type = ok and "success" or "error" })
+            end,
+        })
+        TagsBox:CreateButton({
+            Name = "Remove Tag",
+            Desc = "Back to normal",
+            Callback = function() giveJob("0", "Player", true) end,
+        })
+    end, "TagsTab")
+end
 
-SetBox:CreateButton({
-    Name = "Save Settings",
-    Callback = function()
-        local ok = saveSettings()
-        notify({ Title = "Settings", Content = ok and "Saved" or "Failed", Type = ok and "success" or "error" })
-    end,
-})
-SetBox:CreateButton({
-    Name = "Reset Settings",
-    Callback = function()
-        resetSettings()
-        notify({ Title = "Settings", Content = "Cleared. Restart to apply.", Type = "warning", Duration = 8 })
-    end,
-})
-SetBox:CreateButton({
-    Name = "Restart (Save + Unload)",
-    Callback = function()
-        saveSettings()
-        if _G.ApexBH_Cleanup then pcall(_G.ApexBH_Cleanup) end
-        notify({ Title = "Restart", Content = "Unloaded. Re-execute to reload.", Type = "info", Duration = 10 })
-    end,
-})
-SetBox:CreateButton({
-    Name = "Unload",
-    Callback = function() if _G.ApexBH_Cleanup then pcall(_G.ApexBH_Cleanup) end end,
-})
+if MiscTab then
+    safeRun(function()
+        local ProtBox = MiscTab:CreateGroupbox({ Name = "Protection", Side = "Left" })
+        ProtBox:CreateToggle({ Name = "Anti-Void", Desc = "Recover from void", Flag = "antiVoid", CurrentValue = S.antiVoid, Callback = function(v) S.antiVoid = v scheduleSave() end })
+        ProtBox:CreateToggle({ Name = "Anti-Fling", Desc = "Prevent fling", Flag = "antiFling", CurrentValue = S.antiFling, Callback = function(v) S.antiFling = v scheduleSave() end })
+        ProtBox:CreateToggle({ Name = "Anti-AFK", Desc = "Prevent AFK kick", Flag = "antiAfk", CurrentValue = true, Callback = function(v) S.antiAfk = v end })
+
+        local ServerBox = MiscTab:CreateGroupbox({ Name = "Server", Side = "Right" })
+        ServerBox:CreateButton({
+            Name = "Rejoin Server",
+            Desc = "Teleport same server",
+            Callback = function()
+                pcall(function() TS:Teleport(game.PlaceId, LP) end)
+                notify({ Title = "Rejoin", Content = "Teleporting...", Type = "info" })
+            end,
+        })
+        ServerBox:CreateButton({
+            Name = "Fix Movement",
+            Desc = "Reset broken state",
+            Callback = function()
+                local h, r = hum(), hrp()
+                if h then pcall(function() h.PlatformStand = false h.WalkSpeed = 16 h.UseJumpPower = true h.JumpPower = 50 h.AutoRotate = true end) end
+                if r then pcall(function() r.Anchored = false end) end
+                notify({ Title = "Movement", Content = "Fixed", Type = "success" })
+            end,
+        })
+        ServerBox:CreateInput({ Name = "Spam Message", Desc = "Text to spam", Default = S.chatSpamText, Callback = function(v) S.chatSpamText = v scheduleSave() end })
+        ServerBox:CreateToggle({
+            Name = "Chat Spam",
+            Desc = "Repeated chat",
+            Flag = "chatSpam",
+            CurrentValue = S.chatSpam,
+            Callback = function(v)
+                S.chatSpam = v
+                if v then
+                    task.spawn(function()
+                        while S.chatSpam do
+                            if S.chatSpamText ~= "" then
+                                pcall(function()
+                                    local evt = RS:FindFirstChild("DefaultChatSystemChatEvents")
+                                    if evt then
+                                        local req = evt:FindFirstChild("SayMessageRequest")
+                                        if req then req:FireServer(S.chatSpamText, "All") end
+                                    end
+                                end)
+                            end
+                            task.wait(S.chatSpamDelay or 3)
+                        end
+                    end)
+                end
+            end,
+        })
+        ServerBox:CreateSlider({ Name = "Spam Delay", Desc = "Seconds", Min = 1, Max = 10, Default = S.chatSpamDelay, Callback = function(v) S.chatSpamDelay = v scheduleSave() end })
+
+        local SetBox = MiscTab:CreateGroupbox({ Name = "Settings", Side = "Right" })
+        SetBox:CreateButton({
+            Name = "Save Settings",
+            Desc = "Save to disk",
+            Callback = function()
+                local ok = saveSettings()
+                notify({ Title = "Settings", Content = ok and "Saved" or "Failed", Type = ok and "success" or "error" })
+            end,
+        })
+        SetBox:CreateButton({
+            Name = "Reset Settings",
+            Desc = "Clear saved config",
+            Callback = function()
+                resetSettings()
+                notify({ Title = "Settings", Content = "Cleared. Restart to apply.", Type = "warning", Duration = 8 })
+            end,
+        })
+        SetBox:CreateButton({
+            Name = "Restart (Save + Unload)",
+            Desc = "Save then unload",
+            Callback = function()
+                saveSettings()
+                if _G.ApexBH_Cleanup then pcall(_G.ApexBH_Cleanup) end
+                notify({ Title = "Restart", Content = "Unloaded. Re-execute to reload.", Type = "info", Duration = 10 })
+            end,
+        })
+        SetBox:CreateButton({
+            Name = "Unload",
+            Desc = "Stop script",
+            Callback = function() if _G.ApexBH_Cleanup then pcall(_G.ApexBH_Cleanup) end end,
+        })
+    end, "MiscTab")
+end
 
 setLoop("physLoop", true, RunService.Heartbeat, function()
     local h = hum()
@@ -1687,8 +1997,8 @@ setLoop("hairLoop", true, RunService.Heartbeat, function()
     timers.hair = os.clock()
     local r = getHairR()
     if r then
-        S.hairIdx = S.hairIdx % #HAIR_COLORS + 1
-        pcall(function() r:FireServer("ChangeHairColor2", HAIR_COLORS[S.hairIdx]) end)
+        S.hairIdx = S.hairIdx % 8 + 1
+        pcall(function() r:FireServer("ChangeHairColor2", Color3.fromRGB(math.random(255), math.random(255), math.random(255))) end)
     end
 end)
 
@@ -1698,8 +2008,9 @@ setLoop("skinLoop", true, RunService.Heartbeat, function()
     timers.skin = os.clock()
     local r = getBodyColR()
     if r then
-        S.skinIdx = S.skinIdx % #BODY_COLORS + 1
-        pcall(function() r:FireServer(BODY_COLORS[S.skinIdx]) end)
+        local cols = { "Bright red", "Lime green", "Bright blue", "Bright yellow", "Bright cyan", "Hot pink", "Royal purple" }
+        S.skinIdx = S.skinIdx % #cols + 1
+        pcall(function() r:FireServer(cols[S.skinIdx]) end)
     end
 end)
 
@@ -1723,6 +2034,15 @@ setLoop("nameColorLoop", true, RunService.Heartbeat, function()
     local r = getNameColR()
     if r then
         pcall(function() r:FireServer("PickingRPNameColor", Color3.new(math.random(), math.random(), math.random())) end)
+    end
+end)
+
+setLoop("infoCardLoop", true, RunService.Heartbeat, function()
+    if not S.showInfoCard then return end
+    if os.clock() - timers.info < 1 then return end
+    timers.info = os.clock()
+    if infoCardUI and infoCardUI.update then
+        pcall(function() infoCardUI.update(S.target) end)
     end
 end)
 
@@ -1787,6 +2107,7 @@ _G.ApexBH_Cleanup = function()
         if bv then pcall(function() bv:Destroy() end) end
         S.carRoot = nil
     end
+    if infoCardSG then pcall(function() infoCardSG:Destroy() end) infoCardSG = nil end
     local h = hum()
     if h then pcall(function() h.WalkSpeed = 16 h.UseJumpPower = true h.JumpPower = 50 h.AutoRotate = true h.PlatformStand = false end) end
     pcall(function() workspace.Gravity = 196.2 end)

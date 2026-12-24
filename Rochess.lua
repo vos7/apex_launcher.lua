@@ -95,21 +95,30 @@ local OPENING_BOOK = {
     ["rnbqkbnr/pp2pppp/3p4/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R w"] = { "d2d4", "f1b5", "c2c3" },
     ["rnbqkbnr/pp2pppp/3p4/2p5/3PP3/5N2/PPP2PPP/RNBQKB1R b"] = { "c5d4", "b8c6", "g8f6" },
     ["rnbqkbnr/pp1ppppp/8/2p5/4P3/2N5/PPPP1PPP/R1BQKBNR b"] = { "b8c6", "d7d6", "e7e6" },
+    ["rnbqkb1r/pp2pppp/3p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R w"] = { "f1e2", "f1c4", "c1e3" },
     ["rnbqkbnr/pppp1ppp/4p3/8/4P3/8/PPPP1PPP/RNBQKBNR w"] = { "d2d4", "b1c3", "g1f3" },
     ["rnbqkbnr/pppp1ppp/4p3/8/3PP3/8/PPP2PPP/RNBQKBNR b"] = { "d7d5", "g8f6" },
     ["rnbqkbnr/ppp2ppp/4p3/3p4/3PP3/8/PPP2PPP/RNBQKBNR w"] = { "b1c3", "e4e5", "g1f3" },
+    ["rnbqkbnr/ppp2ppp/8/3pp3/4P3/5N2/PPPP1PPP/RNBQKB1R w"] = { "f3e5", "e4d5", "d2d4" },
     ["rnbqkbnr/pp1ppppp/2p5/8/4P3/8/PPPP1PPP/RNBQKBNR w"] = { "d2d4", "b1c3", "g1f3" },
+    ["rnbqkbnr/pp1ppppp/2p5/8/2PP4/8/PP2PPPP/RNBQKBNR b"] = { "d7d5", "g8f6", "e7e6" },
+    ["rnbqkbnr/pp1p1ppp/2p5/4p3/2PP4/8/PP2PPPP/RNBQKBNR w"] = { "d4e5", "d4d5", "g1f3" },
     ["rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b"] = { "g8f6", "d7d5", "e7e6" },
     ["rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w"] = { "c2c4", "g1f3", "c1f4" },
     ["rnbqkbnr/ppp1pppp/8/3p4/2PP4/8/PP2PPPP/RNBQKBNR b"] = { "e7e6", "c7c6", "d5c4" },
     ["rnbqkbnr/ppp2ppp/4p3/3p4/2PP4/8/PP2PPPP/RNBQKBNR w"] = { "b1c3", "g1f3", "c1f4" },
-    ["rnbqkbnr/ppp2ppp/4p3/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR b"] = { "g8f6", "c7c6" },
+    ["rnbqkbnr/ppp2ppp/4p3/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR b"] = { "g8f6", "c7c6", "f8b4" },
+    ["rnbqkb1r/ppp2ppp/4pn2/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR w"] = { "g1f3", "c1f4", "e2e3" },
+    ["rnbqkbnr/ppp1pppp/8/3q4/8/8/PPPP1PPP/RNBQKBNR w"] = { "b1c3", "g1f3", "c2c4" },
+    ["rnbqkb1r/pp2pppp/2p2n2/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR w"] = { "g1f3", "c1f4", "e2e3" },
     ["rnbqkb1r/pppppppp/5n2/8/3P4/8/PPP1PPPP/RNBQKBNR w"] = { "c2c4", "g1f3", "c1g5" },
     ["rnbqkbnr/pppppppp/8/8/2P5/8/PP1PPPPP/RNBQKBNR b"] = { "g8f6", "e7e5", "c7c5" },
     ["rnbqkb1r/pppppppp/5n2/8/2P5/8/PP1PPPPP/RNBQKBNR w"] = { "b1c3", "g1f3", "d2d4" },
     ["rnbqkbnr/pppppppp/8/8/8/5N2/PPPPPPPP/RNBQKB1R b"] = { "g8f6", "d7d5", "c7c5" },
     ["rnbqkbnr/ppp1pppp/8/3p4/8/5N2/PPPPPPPP/RNBQKB1R w"] = { "d2d4", "g2g3", "c2c4" },
     ["rnbqkb1r/pppppppp/5n2/8/8/5N2/PPPPPPPP/RNBQKB1R w"] = { "c2c4", "g2g3", "d2d4" },
+    ["rnbqkb1r/pppppppp/5n2/8/8/5N2/PPPPPPPP/RNBQKB1R b"] = { "g8f6", "d7d5", "e7e6" },
+    ["r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQK2R w"] = { "d2d3", "e1g1", "c4b5" },
 }
 
 local function bookKey(fen)
@@ -133,6 +142,7 @@ local Config = {
     AutoPlay = false, Depth = 16, MoveDelay = 1.0,
     ThinkTime = 4.0, MultiPV = 3,
     AutoRematch = false, AutoPlayAgain = false, AutoStart = false,
+    AutoClaimQuests = false,
     LoopDelay = 3,
     SmartDelay = true, StopAfterLosses = 0, LossCount = 0,
     AutoResign = false, AutoResignThreshold = -15, AutoResignDuration = 8,
@@ -157,9 +167,39 @@ local Bot = {
     stats = { wins = 0, losses = 0, draws = 0, totalGames = 0, totalMoves = 0, streak = 0, bestStreak = 0 },
     boardCache = nil, boardCacheAt = 0, idleConn = nil,
     lastQueueAttempt = 0, lastNewClick = 0, lastFindClick = 0,
+    fenCache = {},
 }
 
 local ArrowColors = { best = Color3.fromRGB(50, 205, 50), second = Color3.fromRGB(30, 144, 255) }
+
+local FEN_CACHE_TTL = 60
+local FEN_CACHE_MAX = 15
+
+local function fenCacheGet(fen)
+    if not fen then return nil end
+    local e = Bot.fenCache[fen]
+    if not e then return nil end
+    if os.clock() - e.ts > FEN_CACHE_TTL then
+        Bot.fenCache[fen] = nil
+        return nil
+    end
+    return e
+end
+
+local function fenCacheSet(fen, data)
+    if not fen or not data then return end
+    data.ts = os.clock()
+    Bot.fenCache[fen] = data
+    local count = 0
+    for _ in pairs(Bot.fenCache) do count = count + 1 end
+    if count > FEN_CACHE_MAX then
+        local oldest, oldestTs = nil, math.huge
+        for k, v in pairs(Bot.fenCache) do
+            if v.ts < oldestTs then oldest, oldestTs = k, v.ts end
+        end
+        if oldest then Bot.fenCache[oldest] = nil end
+    end
+end
 
 local Scanner = {
     fireLogs = {}, maxLogs = 200, hookInstalled = false,
@@ -193,7 +233,7 @@ local function saveConfigFile()
             AutoPlay = Config.AutoPlay, Depth = Config.Depth, MoveDelay = Config.MoveDelay,
             ThinkTime = Config.ThinkTime, MultiPV = Config.MultiPV,
             AutoRematch = Config.AutoRematch, AutoPlayAgain = Config.AutoPlayAgain,
-            AutoStart = Config.AutoStart,
+            AutoStart = Config.AutoStart, AutoClaimQuests = Config.AutoClaimQuests,
             LoopDelay = Config.LoopDelay, SmartDelay = Config.SmartDelay,
             StopAfterLosses = Config.StopAfterLosses,
             AutoResign = Config.AutoResign, AutoResignThreshold = Config.AutoResignThreshold,
@@ -337,6 +377,11 @@ local function extractClockSeconds(s)
 end
 
 local function analyzeWithGameEngine(fen, depth, cancelledFn)
+    local cached = fenCacheGet(fen)
+    if cached and cached.depth >= depth then
+        return cached.moves, nil, cached.info
+    end
+
     if not (gameEngine and gameBot) then return nil, "modules missing" end
     if type(gameBot.buildEngine) ~= "function" then return nil, "buildEngine missing" end
     if type(gameBot.Search) ~= "table" or type(gameBot.Search.new) ~= "function" then
@@ -440,7 +485,11 @@ local function analyzeWithGameEngine(fen, depth, cancelledFn)
         pvStr = table.concat(parts, " ")
     end
 
-    return moves, nil, { score = moves[1].score, depth = completedDepth, pv = pvStr, pieces = pieces }
+    local resultInfo = { score = moves[1].score, depth = completedDepth, pv = pvStr, pieces = pieces }
+    if completedDepth >= depth then
+        fenCacheSet(fen, { moves = moves, depth = completedDepth, info = resultInfo })
+    end
+    return moves, nil, resultInfo
 end
 
 local function sendMoveWithGameEngine(uci)
@@ -579,6 +628,120 @@ local function dumpLobbyButtons()
     if #list > 0 then
         print("[APEX Chess] UI: " .. table.concat(list, ", "))
     end
+end
+
+local function dumpQuestButtons()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return end
+    local ui = pg:FindFirstChild("ChessUI")
+    if not ui then return end
+    print("[APEX Chess] === Quest-related UI ===")
+    local found = 0
+    for _, d in ipairs(ui:GetDescendants()) do
+        if (d:IsA("GuiButton") or d:IsA("TextLabel")) and isButtonVisible(d) then
+            local txt, nm = "", ""
+            pcall(function()
+                txt = d.Text or ""
+                nm = d.Name or ""
+            end)
+            local combined = (txt .. " " .. nm):lower()
+            if combined:find("quest") or combined:find("claim")
+                or combined:find("daily") or combined:find("mission")
+                or combined:find("reward") or combined:find("task")
+                or combined:find("collect") then
+                print("[APEX Chess]   " .. d:GetFullName() .. " [" .. txt .. "]")
+                found = found + 1
+            end
+        end
+    end
+    if found == 0 then print("[APEX Chess]   (none found)") end
+end
+
+local function findQuestClaimButtons()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return {} end
+    local ui = pg:FindFirstChild("ChessUI")
+    if not ui then return {} end
+    local buttons = {}
+    local keywords = {"claim", "collect"}
+    local seen = {}
+    for _, d in ipairs(ui:GetDescendants()) do
+        if (d:IsA("TextLabel") or d:IsA("TextButton")) and isButtonVisible(d) then
+            local txt = ""
+            pcall(function() txt = (d.Text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "") end)
+            if txt ~= "" then
+                local matched = false
+                for _, kw in ipairs(keywords) do
+                    if txt == kw or txt:find(kw, 1, true) then matched = true break end
+                end
+                if matched then
+                    local btn = d
+                    for _ = 1, 5 do
+                        if btn:IsA("GuiButton") and isButtonVisible(btn) and not seen[btn] then
+                            seen[btn] = true
+                            table.insert(buttons, btn)
+                            break
+                        end
+                        btn = btn.Parent
+                        if not btn then break end
+                    end
+                end
+            end
+        end
+    end
+    return buttons
+end
+
+local function autoClaimQuests()
+    local clicked = 0
+    local buttons = findQuestClaimButtons()
+    if #buttons > 0 then
+        for _, btn in ipairs(buttons) do
+            if clickGuiButton(btn) then clicked = clicked + 1 end
+            task.wait(0.12)
+        end
+    end
+    if clicked > 0 then
+        Bot.lastInfo = "claimed " .. clicked
+        return clicked
+    end
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    local ui = pg and pg:FindFirstChild("ChessUI")
+    if not ui then return 0 end
+    local opened = false
+    for _, d in ipairs(ui:GetDescendants()) do
+        if (d:IsA("TextLabel") or d:IsA("TextButton")) and isButtonVisible(d) then
+            local txt = ""
+            pcall(function() txt = (d.Text or ""):lower():gsub("^%s+", ""):gsub("%s+$", "") end)
+            if txt == "quests" or txt == "daily" or txt == "missions"
+                or txt == "tasks" or txt:find("quest", 1, true) then
+                local btn = d
+                for _ = 1, 5 do
+                    if btn:IsA("GuiButton") and isButtonVisible(btn) then
+                        if clickGuiButton(btn) then opened = true end
+                        break
+                    end
+                    btn = btn.Parent
+                    if not btn then break end
+                end
+                if opened then break end
+            end
+        end
+    end
+    if opened then
+        task.wait(0.5)
+        local buttons2 = findQuestClaimButtons()
+        if #buttons2 > 0 then
+            for _, b in ipairs(buttons2) do
+                if clickGuiButton(b) then clicked = clicked + 1 end
+                task.wait(0.12)
+            end
+        end
+    end
+    if clicked > 0 then
+        Bot.lastInfo = "claimed " .. clicked
+    end
+    return clicked
 end
 
 local function tryClickRematch()
@@ -946,6 +1109,14 @@ local AutoStartToggle = AutoBox:CreateToggle({
 _G.ApexChess_AutoStartToggle = AutoStartToggle
 
 AutoBox:CreateToggle({
+    Name = "Auto Claim Quests",
+    Desc = "Claims daily quests after each game ends",
+    Flag = "ChessAutoQuests",
+    CurrentValue = Config.AutoClaimQuests,
+    Callback = function(on) Config.AutoClaimQuests = on end,
+})
+
+AutoBox:CreateToggle({
     Name = "Auto Resign",
     Flag = "ChessResign",
     CurrentValue = Config.AutoResign,
@@ -1045,6 +1216,26 @@ ActionsBox:CreateButton({
                 Window:Notify({ Title = "Hint", Text = "Error: " .. tostring(err), Type = "Warning" })
             end
         end)
+    end,
+})
+ActionsBox:CreateButton({
+    Name = "Claim Quests Now",
+    Callback = function()
+        task.spawn(function()
+            local n = autoClaimQuests()
+            Window:Notify({
+                Title = "Quests",
+                Text = n > 0 and ("Claimed " .. n .. " reward(s)") or "Nothing to claim",
+                Type = n > 0 and "Success" or "Info",
+            })
+        end)
+    end,
+})
+ActionsBox:CreateButton({
+    Name = "List Quest Buttons",
+    Callback = function()
+        dumpQuestButtons()
+        Window:Notify({ Title = "Debug", Text = "Check F9 console", Type = "Info" })
     end,
 })
 ActionsBox:CreateButton({
@@ -1226,7 +1417,9 @@ EngineTab:CreateLabel({
         local ctrl = getBoard() and "OK" or "no"
         local s = App and App.session
         local sk = s and s.kind or "-"
-        return string.format("%s | eng:%s board:%s sess:%s", Bot.lastInfo, eng, ctrl, sk)
+        local cacheN = 0
+        for _ in pairs(Bot.fenCache) do cacheN = cacheN + 1 end
+        return string.format("%s | eng:%s board:%s sess:%s cache:%d", Bot.lastInfo, eng, ctrl, sk, cacheN)
     end,
 })
 EngineTab:CreateLabel({
@@ -1534,6 +1727,17 @@ local function tickLive(s)
                     Type = "Warning",
                 })
             end
+            if Config.AutoClaimQuests then
+                task.spawn(function()
+                    task.wait(1.2)
+                    if Bot.running then
+                        pcall(autoClaimQuests)
+                        task.wait(0.5)
+                        Bot.lastRematchAttempt = 0
+                        Bot.gameOverTime = os.clock()
+                    end
+                end)
+            end
         end
         if os.clock() - Bot.gameOverTime > 1.0 and os.clock() - Bot.lastRematchAttempt > 1.8 then
             Bot.lastRematchAttempt = os.clock()
@@ -1838,6 +2042,7 @@ _G.ApexChess = {
     engine = gameEngine,
     bot = gameBot,
     Scanner = Scanner,
+    autoClaimQuests = autoClaimQuests,
 }
 _G.ApexChessCleanup = function()
     Bot.running = false

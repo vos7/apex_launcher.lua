@@ -1,9 +1,3 @@
--- APEX BLOX FRUITS v5.0
--- Merged with GHOSTBLOX improvements:
--- encoded RegisterHit (seed+XOR+cloneref), SimulationRadius bring,
--- tween movement Far/Near, ToolTip weapon selector, PlayerGui quest detection,
--- QUEST_NPC CFrames fallback, findNpcNearMob, findMobSpawn from RS+spawns,
--- Safe Mode, Abandon wrong quest, Manual teleport to nearest mob
 
 if _G.ApexBF_Cleanup then pcall(_G.ApexBF_Cleanup) end
 

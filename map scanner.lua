@@ -801,9 +801,28 @@ local function extractContainer(gb)
     end)
     task.wait(0.03)
 
+    local function getProbeInstance(obj)
+        if typeof(obj) == "Instance" then return obj end
+        if type(obj) ~= "table" then return nil end
+        local keys = {
+            "_fillHost", "Instance", "Frame", "Button", "Object",
+            "Element", "Gui", "Root", "Holder", "_title"
+        }
+        for _, k in ipairs(keys) do
+            local ok, v = pcall(function() return obj[k] end)
+            if ok and typeof(v) == "Instance" then return v end
+        end
+        for _, v in pairs(obj) do
+            if typeof(v) == "Instance" then return v end
+        end
+        return nil
+    end
+
+    local rowInst = getProbeInstance(probeObj)
+
     local function findUp(inst)
         local cur = inst
-        for _ = 1, 10 do
+        for _ = 1, 12 do
             if not cur or not cur.Parent then break end
             local p = cur.Parent
             if p:FindFirstChildOfClass("UIListLayout")
@@ -816,22 +835,13 @@ local function extractContainer(gb)
         return nil, inst
     end
 
-    local rowInst = nil
-    if typeof(probeObj) == "Instance" then
-        rowInst = probeObj
-    elseif type(probeObj) == "table" then
-        for _, k in ipairs({ "Instance", "Frame", "Button", "Object", "Element", "Gui", "Root", "Holder" }) do
-            local okK, v = pcall(function() return probeObj[k] end)
-            if okK and typeof(v) == "Instance" then
-                rowInst = v
-                break
-            end
-        end
-    end
-
     local container, destroyTarget = nil, nil
     if rowInst then
         container, destroyTarget = findUp(rowInst)
+        if not container and rowInst.Parent then
+            container = rowInst.Parent
+            destroyTarget = rowInst
+        end
     end
 
     if not container then
@@ -849,8 +859,12 @@ local function extractContainer(gb)
             if okD and desc then
                 for _, d in ipairs(desc) do
                     if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text == probeName then
-                        container, destroyTarget = findUp(d)
-                        if container then break end
+                        local c, dt = findUp(d)
+                        if c then
+                            container = c
+                            destroyTarget = dt
+                            break
+                        end
                     end
                 end
             end

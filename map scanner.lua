@@ -170,19 +170,29 @@ local function notify(t)
         t = { Title = "APEX SCAN", Content = t, Type = "info", Duration = 5 }
     end
     local sent = false
-    pcall(function()
-        if type(Airflow.Notify) == "function" then
+    if type(Airflow) == "table" and type(Airflow.Notify) == "function" then
+        pcall(function()
             Airflow:Notify(t)
             sent = true
-        end
-    end)
-    if not sent and Window then
-        pcall(function()
-            if type(Window.Notify) == "function" then
-                Window:Notify(t)
-                sent = true
-            end
         end)
+        if not sent then
+            pcall(function()
+                Airflow.Notify(t)
+                sent = true
+            end)
+        end
+    end
+    if not sent and Window and type(Window.Notify) == "function" then
+        pcall(function()
+            Window:Notify(t)
+            sent = true
+        end)
+        if not sent then
+            pcall(function()
+                Window.Notify(t)
+                sent = true
+            end)
+        end
     end
     print("[APEX SCAN] " .. tostring(t.Title) .. ": " .. tostring(t.Content))
 end
@@ -489,6 +499,10 @@ local function scanAllAsync()
                 local ok, desc = pcall(root.inst.GetDescendants, root.inst)
                 if ok and desc then
                     for _, d in ipairs(desc) do
+                        if cleanedUp then
+                            D.scanning = false
+                            return
+                        end
                         pcall(processOne, d, root.origin, seenTools)
                         D.processed = D.processed + 1
                         if D.processed % 1500 == 0 then
@@ -499,6 +513,8 @@ local function scanAllAsync()
             end
             task.wait()
         end
+
+        if cleanedUp then D.scanning = false return end
 
         local wsChildren = {}
         pcall(function() wsChildren = Workspace:GetChildren() end)
@@ -731,24 +747,17 @@ local function startSpy()
             error("no hookmetamethod")
         end
         spyHookFn = function(self, ...)
-            local method = getnamecallmethod()
-            if spyEnabled and (method == "FireServer" or method == "InvokeServer") then
-                pcall(function()
-                    if typeof(self) == "Instance"
-                        and (self:IsA("RemoteEvent")
-                            or self:IsA("UnreliableRemoteEvent")
-                            or self:IsA("RemoteFunction")) then
-                        addSpyEntry(self, method, ...)
-                    end
-                end)
+            if spyEnabled then
+                local method = getnamecallmethod()
+                if (method == "FireServer" or method == "InvokeServer")
+                    and typeof(self) == "Instance"
+                    and (self:IsA("RemoteEvent")
+                        or self:IsA("UnreliableRemoteEvent")
+                        or self:IsA("RemoteFunction")) then
+                    pcall(addSpyEntry, self, method, ...)
+                end
             end
-            local results = table.pack(pcall(oldNamecall, self, ...))
-            if not results[1] then
-                error(tostring(results[2]))
-            end
-            if results.n > 1 then
-                return table.unpack(results, 2, results.n)
-            end
+            return oldNamecall(self, ...)
         end
         oldNamecall = hookmetamethod(game, "__namecall", spyHookFn)
     end)
@@ -810,13 +819,28 @@ if not okWin or not Window then
     end
 end
 
+_G.ApexScanner_Cleanup = function()
+    pcall(function()
+        if Window and type(Window.Destroy) == "function" then
+            Window:Destroy()
+        end
+    end)
+    Window = nil
+end
+
 print("[APEX SCANNER] Window created, building tabs...")
 
 local function safeTab(name, icon)
-    local ok, tab = pcall(function() return Window:CreateTab({ Name = name, Icon = icon }) end)
-    if ok and tab then return tab end
-    local ok2, tab2 = pcall(function() return Window:CreateTab({ Name = name, Icon = "info" }) end)
-    if ok2 and tab2 then return tab2 end
+    local attempts = {
+        { Name = name, Icon = icon },
+        { Name = name, Icon = "info" },
+        { Name = name, Icon = "" },
+        { Name = name },
+    }
+    for _, cfg in ipairs(attempts) do
+        local ok, tab = pcall(function() return Window:CreateTab(cfg) end)
+        if ok and tab then return tab end
+    end
     return nil
 end
 
@@ -1009,9 +1033,12 @@ local function fmtAttr(it, compact)
         if #ks > 50 then ks = ks:sub(1, 47) .. "..." end
         return "[" .. it.class .. "] " .. it.name .. " | " .. ks
     end
+    local keys = {}
+    for k in pairs(it.attrs) do table.insert(keys, k) end
+    table.sort(keys)
     local lines = { "PATH: " .. it.path, "LUA: " .. it.lua, "CLASS: " .. it.class }
-    for k, v in pairs(it.attrs) do
-        table.insert(lines, "  " .. k .. " = " .. tostring(v))
+    for _, k in ipairs(keys) do
+        table.insert(lines, "  " .. k .. " = " .. tostring(it.attrs[k]))
     end
     return table.concat(lines, "\n")
 end
@@ -1091,13 +1118,19 @@ local function fmtPlayer(it, compact)
         "BACKPACK: " .. table.concat(it.backpack or {}, ", "),
         "PLAYER ATTRIBUTES:",
     }
-    for k, v in pairs(it.attrs) do
-        table.insert(lines, "  " .. k .. " = " .. tostring(v))
+    local pkeys = {}
+    for k in pairs(it.attrs) do table.insert(pkeys, k) end
+    table.sort(pkeys)
+    for _, k in ipairs(pkeys) do
+        table.insert(lines, "  " .. k .. " = " .. tostring(it.attrs[k]))
     end
     if next(it.charAttrs) then
         table.insert(lines, "CHARACTER ATTRIBUTES:")
-        for k, v in pairs(it.charAttrs) do
-            table.insert(lines, "  " .. k .. " = " .. tostring(v))
+        local ckeys = {}
+        for k in pairs(it.charAttrs) do table.insert(ckeys, k) end
+        table.sort(ckeys)
+        for _, k in ipairs(ckeys) do
+            table.insert(lines, "  " .. k .. " = " .. tostring(it.charAttrs[k]))
         end
     end
     return table.concat(lines, "\n")
@@ -1526,6 +1559,7 @@ table.insert(scanDoneCallbacks, function()
     if overviewRefresh then pcall(overviewRefresh) end
     task.spawn(function()
         for _, r in ipairs(listRefreshers) do
+            if cleanedUp then return end
             pcall(r)
             task.wait(0.15)
         end
@@ -1557,7 +1591,7 @@ local function schedulePlayerRescan()
     lastPlayerScan = now
     if D.scanning then return end
     task.delay(1, function()
-        if not D.scanning then scanAllAsync() end
+        if not D.scanning and not cleanedUp then scanAllAsync() end
     end)
 end
 
@@ -1566,6 +1600,7 @@ addConn(Players.PlayerRemoving:Connect(function() schedulePlayerRescan() end))
 
 task.spawn(function()
     task.wait(1)
+    if cleanedUp then return end
     if S.spyOnStart then
         local ok = startSpy()
         if not ok then
@@ -1589,10 +1624,11 @@ _G.ApexScanner_Cleanup = function()
     table.clear(loops)
     table.clear(listRefreshers)
     pcall(function()
-        if type(Window.Destroy) == "function" then
+        if Window and type(Window.Destroy) == "function" then
             Window:Destroy()
         end
     end)
+    Window = nil
     _G.ApexScanner_Cleanup = nil
 end
 

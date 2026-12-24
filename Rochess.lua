@@ -103,17 +103,13 @@ local OPENING_BOOK = {
     ["rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w"] = { "c2c4", "g1f3", "c1f4" },
     ["rnbqkbnr/ppp1pppp/8/3p4/2PP4/8/PP2PPPP/RNBQKBNR b"] = { "e7e6", "c7c6", "d5c4" },
     ["rnbqkbnr/ppp2ppp/4p3/3p4/2PP4/8/PP2PPPP/RNBQKBNR w"] = { "b1c3", "g1f3", "c1f4" },
-    ["rnbqkbnr/ppp2ppp/4p3/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR b"] = { "g8f6", "c7c6", "g8f6" },
+    ["rnbqkbnr/ppp2ppp/4p3/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR b"] = { "g8f6", "c7c6" },
     ["rnbqkb1r/pppppppp/5n2/8/3P4/8/PPP1PPPP/RNBQKBNR w"] = { "c2c4", "g1f3", "c1g5" },
     ["rnbqkbnr/pppppppp/8/8/2P5/8/PP1PPPPP/RNBQKBNR b"] = { "g8f6", "e7e5", "c7c5" },
     ["rnbqkb1r/pppppppp/5n2/8/2P5/8/PP1PPPPP/RNBQKBNR w"] = { "b1c3", "g1f3", "d2d4" },
     ["rnbqkbnr/pppppppp/8/8/8/5N2/PPPPPPPP/RNBQKB1R b"] = { "g8f6", "d7d5", "c7c5" },
     ["rnbqkbnr/ppp1pppp/8/3p4/8/5N2/PPPPPPPP/RNBQKB1R w"] = { "d2d4", "g2g3", "c2c4" },
     ["rnbqkb1r/pppppppp/5n2/8/8/5N2/PPPPPPPP/RNBQKB1R w"] = { "c2c4", "g2g3", "d2d4" },
-    ["rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR w"] = { "d2d4", "b1c3", "f1c4" },
-    ["rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR w"] = { "d2d4", "g1f3", "c2c4" },
-    ["rnbqkbnr/pppppppp/8/8/2P5/8/PP1PPPPP/RNBQKBNR w"] = { "g1f3", "b1c3", "g2g3" },
-    ["rnbqkbnr/pppppppp/8/8/8/5N2/PPPPPPPP/RNBQKB1R w"] = { "g1f3", "d2d4", "c2c4" }
 }
 
 local function bookKey(fen)
@@ -136,8 +132,8 @@ end
 local Config = {
     AutoPlay = false, Depth = 16, MoveDelay = 1.0,
     ThinkTime = 4.0, MultiPV = 3,
-    AutoRematch = false, AutoStart = false, AutoPlayAgain = false,
-    AutoMatchLoop = false, LoopDelay = 3,
+    AutoRematch = false, AutoPlayAgain = false, AutoStart = false,
+    LoopDelay = 3,
     SmartDelay = true, StopAfterLosses = 0, LossCount = 0,
     AutoResign = false, AutoResignThreshold = -15, AutoResignDuration = 8,
     ResignMinMoves = 15,
@@ -150,7 +146,8 @@ local Bot = {
     running = true, lastAttempt = 0, lastInfo = "idle", lastMove = "-",
     awaitingPly = nil, awaitingSince = 0,
     gameOverFlag = false, gameOverTime = 0, lastResult = nil,
-    lastRematchAttempt = 0, lastAutoStartAt = 0, lastTurnNotified = nil,
+    lastRematchAttempt = 0, rematchAttempts = 0,
+    lastAutoStartAt = 0, lastTurnNotified = nil,
     resignTimerStart = nil, controller = nil,
     best = nil, secondBest = nil, evalScore = 0, evalDepth = 0, evalPV = "",
     gamePhase = "opening", lastFailFen = nil, lastFailTime = 0,
@@ -195,8 +192,8 @@ local function saveConfigFile()
         writefile(CONFIG_FILE, HttpService:JSONEncode({
             AutoPlay = Config.AutoPlay, Depth = Config.Depth, MoveDelay = Config.MoveDelay,
             ThinkTime = Config.ThinkTime, MultiPV = Config.MultiPV,
-            AutoRematch = Config.AutoRematch, AutoStart = Config.AutoStart,
-            AutoPlayAgain = Config.AutoPlayAgain, AutoMatchLoop = Config.AutoMatchLoop,
+            AutoRematch = Config.AutoRematch, AutoPlayAgain = Config.AutoPlayAgain,
+            AutoStart = Config.AutoStart,
             LoopDelay = Config.LoopDelay, SmartDelay = Config.SmartDelay,
             StopAfterLosses = Config.StopAfterLosses,
             AutoResign = Config.AutoResign, AutoResignThreshold = Config.AutoResignThreshold,
@@ -519,15 +516,6 @@ local function clickGuiButton(btn)
     return true
 end
 
-local function findButtonByPath(pg, path)
-    local cur = pg
-    for _, name in ipairs(path) do
-        cur = cur and cur:FindFirstChild(name)
-    end
-    if cur and cur:IsA("GuiButton") then return cur end
-    return nil
-end
-
 local function findClickableByKeywords(ui, keywords)
     if not ui then return nil, nil end
     for _, d in ipairs(ui:GetDescendants()) do
@@ -596,22 +584,29 @@ end
 local function tryClickRematch()
     local pg = LocalPlayer:FindFirstChild("PlayerGui")
     if not pg then return false end
-    local paths = {
-        {"ChessUI", "Root", "Side", "Panel", "Body", "review", "ScrollingFrame", "Summary", "NewGame", "Face"},
-        {"ChessUI", "Root", "Side", "Panel", "Body", "review", "ScrollingFrame", "Summary", "NewGame"},
-        {"ChessUI", "Root", "Side", "Panel", "Body", "Game", "Actions", "Button", "Face"},
-        {"ChessUI", "Root", "Side", "Panel", "Body", "Game", "Actions", "Button"},
-    }
-    for _, path in ipairs(paths) do
-        local btn = findButtonByPath(pg, path)
-        if btn and isButtonVisible(btn) then
-            if clickGuiButton(btn) then return true end
+    local ui = pg:FindFirstChild("ChessUI")
+    if not ui then return false end
+    local btn, matched = findClickableByKeywords(ui, {"rematch"})
+    if btn then
+        if clickGuiButton(btn) then
+            print("[APEX Chess] Clicked Rematch: '" .. tostring(matched) .. "'")
+            return true
         end
     end
+    return false
+end
+
+local function tryClickPlayAgain()
+    local pg = LocalPlayer:FindFirstChild("PlayerGui")
+    if not pg then return false end
     local ui = pg:FindFirstChild("ChessUI")
-    local btn = findClickableByKeywords(ui, {"new game", "rematch", "play again"})
+    if not ui then return false end
+    local btn, matched = findClickableByKeywords(ui, {"play again", "new game"})
     if btn then
-        if clickGuiButton(btn) then return true end
+        if clickGuiButton(btn) then
+            print("[APEX Chess] Clicked Play Again: '" .. tostring(matched) .. "'")
+            return true
+        end
     end
     return false
 end
@@ -636,34 +631,12 @@ local function tryClickPlusNew()
     if not pg then return false end
     local ui = pg:FindFirstChild("ChessUI")
     if not ui then return false end
-    local btn, matched = findClickableByKeywords(ui, {"+ new", "+new", "new", "play", "start"})
+    local btn, matched = findClickableByKeywords(ui, {"+ new", "+new"})
     if btn then
         if clickGuiButton(btn) then
             print("[APEX Chess] Clicked + New: '" .. tostring(matched) .. "'")
             return true
         end
-    end
-    return false
-end
-
-local function tryClickPlay()
-    if tryClickFindMatch() then return true end
-    if tryClickPlusNew() then return true end
-    return false
-end
-
-local function tryClickModeButton()
-    local pg = LocalPlayer:FindFirstChild("PlayerGui")
-    if not pg then return false end
-    local ui = pg:FindFirstChild("ChessUI")
-    if not ui then return false end
-    local btn, matched = findClickableByKeywords(ui, {"bot", "computer", "practice", "offline", "ai"})
-    if btn then
-        if clickGuiButton(btn) then return true end
-    end
-    btn, matched = findClickableByKeywords(ui, {"online", "matchmaking", "public", "ranked", "casual"})
-    if btn then
-        if clickGuiButton(btn) then return true end
     end
     return false
 end
@@ -906,7 +879,7 @@ loadConfigFile()
 
 local Window = Airflow:CreateWindow({
     Name = "APEX CHESS",
-    LoadingSubtitle = "RoChess v13 Smart",
+    LoadingSubtitle = "RoChess",
     Icon = "crown",
     ToggleUIKeybind = "RightShift",
     ConfigurationSaving = { Enabled = false },
@@ -926,53 +899,9 @@ local function trySetToggle(t, v)
     if t and type(t.Set) == "function" then pcall(function() t:Set(v) end) end
 end
 
-local AutoPlayAgainToggle = AutoBox:CreateToggle({
-    Name = "AUTO PLAY AGAIN",
-    Desc = "Auto Play + Auto Rematch + Auto Start + Auto Match",
-    Flag = "ChessAutoPlayAgain",
-    CurrentValue = Config.AutoPlayAgain,
-    Callback = function(on)
-        Config.AutoPlayAgain = on
-        if on then
-            Config.AutoPlay = true
-            Config.AutoRematch = true
-            Config.AutoStart = true
-            Config.AutoMatchLoop = true
-            trySetToggle(_G.ApexChess_AutoPlayToggle, true)
-            trySetToggle(_G.ApexChess_AutoRematchToggle, true)
-            trySetToggle(_G.ApexChess_AutoStartToggle, true)
-            trySetToggle(_G.ApexChess_AutoLoopToggle, true)
-            Bot.lastAttempt = 0
-            Bot.lastFailFen = nil
-            Bot.best = nil
-            if IS_MOBILE then pcall(function() UserInputService.MouseIconEnabled = false end) end
-            Window:Notify({ Title = "Auto Play Again", Text = "Enabled", Type = "Success" })
-        end
-    end,
-})
-
-local AutoLoopToggle = AutoBox:CreateToggle({
-    Name = "Auto Match Loop",
-    Desc = "Auto click + New then Find a Match",
-    Flag = "ChessAutoMatchLoop",
-    CurrentValue = Config.AutoMatchLoop,
-    Callback = function(on)
-        Config.AutoMatchLoop = on
-        if on then
-            Config.AutoPlay = true
-            Config.AutoRematch = true
-            Config.AutoStart = true
-            trySetToggle(_G.ApexChess_AutoPlayToggle, true)
-            trySetToggle(_G.ApexChess_AutoRematchToggle, true)
-            trySetToggle(_G.ApexChess_AutoStartToggle, true)
-        end
-    end,
-})
-_G.ApexChess_AutoLoopToggle = AutoLoopToggle
-
 local AutoPlayToggle = AutoBox:CreateToggle({
     Name = "Auto Play",
-    Desc = "Bot plays your moves",
+    Desc = "Bot plays your moves only",
     Flag = "ChessAuto",
     CurrentValue = Config.AutoPlay,
     Callback = function(on)
@@ -991,16 +920,25 @@ _G.ApexChess_AutoPlayToggle = AutoPlayToggle
 
 local AutoRematchToggle = AutoBox:CreateToggle({
     Name = "Auto Rematch",
-    Desc = "Click New Game after game ends",
+    Desc = "Clicks Rematch for a new game with the SAME opponent",
     Flag = "ChessRematch",
     CurrentValue = Config.AutoRematch,
     Callback = function(on) Config.AutoRematch = on end,
 })
 _G.ApexChess_AutoRematchToggle = AutoRematchToggle
 
+local AutoPlayAgainToggle = AutoBox:CreateToggle({
+    Name = "Auto Play Again",
+    Desc = "Clicks Play Again for a new game with a DIFFERENT opponent",
+    Flag = "ChessPlayAgain",
+    CurrentValue = Config.AutoPlayAgain,
+    Callback = function(on) Config.AutoPlayAgain = on end,
+})
+_G.ApexChess_AutoPlayAgainToggle = AutoPlayAgainToggle
+
 local AutoStartToggle = AutoBox:CreateToggle({
     Name = "Auto Start",
-    Desc = "Auto click + New and Find a Match",
+    Desc = "In lobby: clicks + New then Find a Match",
     Flag = "ChessStart",
     CurrentValue = Config.AutoStart,
     Callback = function(on) Config.AutoStart = on end,
@@ -1062,7 +1000,7 @@ AutoBox:CreateToggle({
     Callback = function(on) Config.DebugButtons = on end,
 })
 AutoBox:CreateSlider({
-    Name = "Loop Delay",
+    Name = "Lobby Retry Delay",
     Range = { 1, 20 },
     Increment = 1,
     Suffix = " s",
@@ -1110,14 +1048,6 @@ ActionsBox:CreateButton({
     end,
 })
 ActionsBox:CreateButton({
-    Name = "Play Now",
-    Callback = function()
-        Bot.lastAttempt = 0
-        Bot.lastFailFen = nil
-        Bot.best = nil
-    end,
-})
-ActionsBox:CreateButton({
     Name = "Force Retry Move",
     Callback = function()
         Bot.moveAttempts = {}
@@ -1129,7 +1059,7 @@ ActionsBox:CreateButton({
     end,
 })
 ActionsBox:CreateButton({
-    Name = "Rematch Now",
+    Name = "Rematch (Same Opponent)",
     Callback = function()
         if tryClickRematch() then
             Window:Notify({ Title = "Rematch", Text = "Clicked", Type = "Success" })
@@ -1139,12 +1069,31 @@ ActionsBox:CreateButton({
     end,
 })
 ActionsBox:CreateButton({
+    Name = "Play Again (New Opponent)",
+    Callback = function()
+        if tryClickPlayAgain() then
+            Window:Notify({ Title = "Play Again", Text = "Clicked", Type = "Success" })
+        else
+            Window:Notify({ Title = "Play Again", Text = "Not found", Type = "Warning" })
+        end
+    end,
+})
+ActionsBox:CreateButton({
+    Name = "Open + New Menu",
+    Callback = function()
+        if tryClickPlusNew() then
+            Window:Notify({ Title = "Start", Text = "Clicked + New", Type = "Success" })
+        else
+            Window:Notify({ Title = "Start", Text = "No + New button", Type = "Warning" })
+            dumpLobbyButtons()
+        end
+    end,
+})
+ActionsBox:CreateButton({
     Name = "Find Match Now",
     Callback = function()
         if tryClickFindMatch() then
-            Window:Notify({ Title = "Find Match", Text = "Clicked Find a Match", Type = "Success" })
-        elseif tryClickPlusNew() then
-            Window:Notify({ Title = "Find Match", Text = "Clicked + New", Type = "Success" })
+            Window:Notify({ Title = "Find Match", Text = "Clicked", Type = "Success" })
         else
             Window:Notify({ Title = "Find Match", Text = "No button found", Type = "Warning" })
             dumpLobbyButtons()
@@ -1517,7 +1466,7 @@ InfoBox:CreateLabel({
     Text = "Info",
     UpdateRate = 2,
     Update = function()
-        return "v13 Smart | " .. STATS_FILE .. " | " .. CONFIG_FILE
+        return STATS_FILE .. " | " .. CONFIG_FILE
     end,
 })
 
@@ -1525,6 +1474,7 @@ if Config.AntiAFK then installAntiAFK() end
 
 local function resetGameState()
     Bot.lastFailFen = nil
+    Bot.lastFailTime = 0
     Bot.best = nil
     Bot.secondBest = nil
     Bot.moveHistory = {}
@@ -1557,6 +1507,7 @@ local function tickLive(s)
             Bot.gameOverFlag = true
             Bot.gameOverTime = os.clock()
             Bot.lastRematchAttempt = 0
+            Bot.rematchAttempts = 0
             Bot.resignTimerStart = nil
             local result = determineResult(s)
             if result ~= "unknown" then
@@ -1571,9 +1522,12 @@ local function tickLive(s)
             if Config.StopAfterLosses > 0 and Config.LossCount >= Config.StopAfterLosses then
                 Config.AutoPlay = false
                 Config.AutoRematch = false
-                Config.AutoStart = false
                 Config.AutoPlayAgain = false
-                Config.AutoMatchLoop = false
+                Config.AutoStart = false
+                trySetToggle(_G.ApexChess_AutoPlayToggle, false)
+                trySetToggle(_G.ApexChess_AutoRematchToggle, false)
+                trySetToggle(_G.ApexChess_AutoPlayAgainToggle, false)
+                trySetToggle(_G.ApexChess_AutoStartToggle, false)
                 Window:Notify({
                     Title = "Stopped",
                     Text = "Reached " .. Config.StopAfterLosses .. " losses",
@@ -1583,8 +1537,18 @@ local function tickLive(s)
         end
         if os.clock() - Bot.gameOverTime > 1.0 and os.clock() - Bot.lastRematchAttempt > 1.8 then
             Bot.lastRematchAttempt = os.clock()
-            if Config.AutoRematch then
-                if tryClickRematch() or tryClickPlusNew() then Bot.lastInfo = "clicked rematch" end
+            if Config.AutoRematch and Bot.rematchAttempts < 3 then
+                Bot.rematchAttempts = Bot.rematchAttempts + 1
+                if tryClickRematch() then
+                    Bot.lastInfo = "rematch attempt " .. Bot.rematchAttempts .. "/3"
+                    return
+                end
+            end
+            if Config.AutoPlayAgain then
+                if tryClickPlayAgain() then
+                    Bot.lastInfo = "clicked play again"
+                    return
+                end
             end
         end
         return
@@ -1594,6 +1558,7 @@ local function tickLive(s)
         Bot.gameOverFlag = false
         Bot.lastInfo = "new game"
         Bot.lastRematchAttempt = 0
+        Bot.rematchAttempts = 0
         Bot.lastTurnNotified = nil
         Bot.awaitingPly = nil
         Bot.awaitingSince = 0
@@ -1602,6 +1567,9 @@ local function tickLive(s)
         Bot.moveAttempts = {}
         Bot.lastSendFen = nil
         Bot.lastSendAt = 0
+        Bot.bookMoveUsed = false
+        Bot.lastFailFen = nil
+        Bot.lastFailTime = 0
     end
 
     local ucis = s.ucis or {}
@@ -1807,28 +1775,28 @@ local function handleLobby()
         return
     end
 
-    if Config.AutoMatchLoop or Config.AutoPlayAgain or Config.AutoStart then
-        if isFindMatchVisible() then
-            if os.clock() - Bot.lastFindClick > 1.2 then
-                Bot.lastFindClick = os.clock()
-                if tryClickFindMatch() then
-                    Bot.lastInfo = "clicked Find a Match"
-                    return
-                end
+    if not Config.AutoStart then return end
+
+    if isFindMatchVisible() then
+        if os.clock() - Bot.lastFindClick > 1.2 then
+            Bot.lastFindClick = os.clock()
+            if tryClickFindMatch() then
+                Bot.lastInfo = "clicked Find a Match"
+                return
             end
-        else
-            if os.clock() - Bot.lastNewClick > 1.5 then
-                Bot.lastNewClick = os.clock()
-                if tryClickPlusNew() then
-                    Bot.lastInfo = "opened + New menu"
-                    if Config.DebugButtons then
-                        task.delay(0.4, dumpLobbyButtons)
-                    end
-                    return
-                elseif Config.DebugButtons and os.clock() - Bot.lastQueueAttempt > Config.LoopDelay then
-                    Bot.lastQueueAttempt = os.clock()
-                    dumpLobbyButtons()
+        end
+    else
+        if os.clock() - Bot.lastNewClick > 1.5 then
+            Bot.lastNewClick = os.clock()
+            if tryClickPlusNew() then
+                Bot.lastInfo = "opened + New menu"
+                if Config.DebugButtons then
+                    task.delay(0.4, dumpLobbyButtons)
                 end
+                return
+            elseif Config.DebugButtons and os.clock() - Bot.lastQueueAttempt > Config.LoopDelay then
+                Bot.lastQueueAttempt = os.clock()
+                dumpLobbyButtons()
             end
         end
     end
@@ -1881,4 +1849,4 @@ _G.ApexChessCleanup = function()
     _G.ApexChessCleanup = nil
 end
 
-print("[APEX CHESS] v13 Smart loaded")
+print("[APEX CHESS] loaded")

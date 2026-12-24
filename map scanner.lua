@@ -89,22 +89,7 @@ local function loadAirflow()
         return nil
     end
 
-    print("[APEX SCANNER] Stage 1: cache")
-
-    if type(isfile) == "function" and isfile(AIRFLOW_CACHE) then
-        local ok, src = pcall(readfile, AIRFLOW_CACHE)
-        if ok and type(src) == "string" and #src > 500 then
-            local lib = trySource(src)
-            if lib then
-                print("[APEX SCANNER] Loaded from cache (" .. #src .. " bytes)")
-                return lib
-            end
-        end
-    else
-        print("[APEX SCANNER] No cache file, going to network")
-    end
-
-    print("[APEX SCANNER] Stage 2: network")
+    print("[APEX SCANNER] Stage 1: network")
     local url = "https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau"
     local src = nil
 
@@ -149,6 +134,19 @@ local function loadAirflow()
             print("[APEX SCANNER] Loaded from GitHub")
             return lib
         end
+    end
+    print("[APEX SCANNER] Stage 2: cache fallback")
+    if type(isfile) == "function" and isfile(AIRFLOW_CACHE) then
+        local ok, cached = pcall(readfile, AIRFLOW_CACHE)
+        if ok and type(cached) == "string" and #cached > 500 then
+            local lib = trySource(cached)
+            if lib then
+                print("[APEX SCANNER] Loaded from cache (" .. #cached .. " bytes)")
+                return lib
+            end
+        end
+    else
+        print("[APEX SCANNER] No cache file")
     end
 
     print("[APEX SCANNER] Airflow load FAILED")
@@ -770,6 +768,268 @@ end
 
 print("[APEX SCANNER] Creating window...")
 
+local function createNativeWindow(title)
+    local guiRoot = nil
+    pcall(function()
+        if type(gethui) == "function" then guiRoot = gethui() end
+    end)
+    if not guiRoot then
+        pcall(function() guiRoot = game:GetService("CoreGui") end)
+    end
+
+    local old = nil
+    pcall(function()
+        old = guiRoot:FindFirstChild("ApexScannerNative")
+        if old then old:Destroy() end
+    end)
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "ApexScannerNative"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 20
+    pcall(function() gui.Parent = guiRoot end)
+    if not gui.Parent then
+        local pg = LP and LP:FindFirstChild("PlayerGui")
+        if pg then gui.Parent = pg end
+    end
+
+    local root = Instance.new("Frame")
+    root.Name = "Root"
+    root.Size = UDim2.fromOffset(900, 640)
+    root.Position = UDim2.new(0.5, -450, 0.5, -320)
+    root.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
+    root.BorderSizePixel = 0
+    root.Parent = gui
+    local rootCorner = Instance.new("UICorner")
+    rootCorner.CornerRadius = UDim.new(0, 10)
+    rootCorner.Parent = root
+
+    local titleBar = Instance.new("TextLabel")
+    titleBar.Size = UDim2.new(1, 0, 0, 44)
+    titleBar.BackgroundColor3 = Color3.fromRGB(28, 32, 42)
+    titleBar.BorderSizePixel = 0
+    titleBar.Text = "  " .. title
+    titleBar.TextColor3 = Color3.fromRGB(242, 244, 248)
+    titleBar.Font = Enum.Font.GothamBold
+    titleBar.TextSize = 16
+    titleBar.TextXAlignment = Enum.TextXAlignment.Left
+    titleBar.Parent = root
+
+    local sidebar = Instance.new("ScrollingFrame")
+    sidebar.Size = UDim2.new(0, 180, 1, -44)
+    sidebar.Position = UDim2.new(0, 0, 0, 44)
+    sidebar.BackgroundColor3 = Color3.fromRGB(24, 28, 36)
+    sidebar.BorderSizePixel = 0
+    sidebar.ScrollBarThickness = 4
+    sidebar.CanvasSize = UDim2.new(0, 0, 0, 0)
+    sidebar.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    sidebar.Parent = root
+    local sidebarLayout = Instance.new("UIListLayout")
+    sidebarLayout.Padding = UDim.new(0, 4)
+    sidebarLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    sidebarLayout.Parent = sidebar
+    local sidebarPad = Instance.new("UIPadding")
+    sidebarPad.PaddingTop = UDim.new(0, 8)
+    sidebarPad.PaddingBottom = UDim.new(0, 8)
+    sidebarPad.Parent = sidebar
+
+    local content = Instance.new("Frame")
+    content.Size = UDim2.new(1, -180, 1, -44)
+    content.Position = UDim2.new(0, 180, 0, 44)
+    content.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
+    content.BorderSizePixel = 0
+    content.ClipsDescendants = true
+    content.Parent = root
+
+    local tabs = {}
+    local currentPage = nil
+    local native = {}
+
+    function native:CreateTab(opts)
+        local tab = {}
+        local page = Instance.new("ScrollingFrame")
+        page.Name = tostring(opts.Name or "Tab")
+        page.Size = UDim2.fromScale(1, 1)
+        page.BackgroundColor3 = Color3.fromRGB(18, 21, 28)
+        page.BorderSizePixel = 0
+        page.ScrollBarThickness = 5
+        page.CanvasSize = UDim2.new(0, 0, 0, 0)
+        page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+        page.Visible = false
+        page.Parent = content
+
+        local layout = Instance.new("UIListLayout")
+        layout.Padding = UDim.new(0, 8)
+        layout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+        layout.Parent = page
+        local pad = Instance.new("UIPadding")
+        pad.PaddingLeft = UDim.new(0, 10)
+        pad.PaddingRight = UDim.new(0, 10)
+        pad.PaddingTop = UDim.new(0, 10)
+        pad.PaddingBottom = UDim.new(0, 10)
+        pad.Parent = page
+
+        local button = Instance.new("TextButton")
+        button.Size = UDim2.new(1, -16, 0, 38)
+        button.BackgroundColor3 = Color3.fromRGB(34, 39, 49)
+        button.BorderSizePixel = 0
+        button.Text = "  " .. tostring(opts.Name or "Tab")
+        button.TextColor3 = Color3.fromRGB(220, 224, 232)
+        button.Font = Enum.Font.Gotham
+        button.TextSize = 13
+        button.TextXAlignment = Enum.TextXAlignment.Left
+        button.Parent = sidebar
+        local buttonCorner = Instance.new("UICorner")
+        buttonCorner.CornerRadius = UDim.new(0, 6)
+        buttonCorner.Parent = button
+
+        local function show()
+            if currentPage then currentPage.Visible = false end
+            currentPage = page
+            page.Visible = true
+            for _, item in ipairs(tabs) do
+                item.button.BackgroundColor3 = item == tab and Color3.fromRGB(59, 130, 246) or Color3.fromRGB(34, 39, 49)
+            end
+        end
+        button.Activated:Connect(show)
+        tab.button = button
+        table.insert(tabs, tab)
+        if not currentPage then show() end
+
+        function tab:CreateGroupbox(opts2)
+            local group = {}
+            local box = Instance.new("Frame")
+            box.Name = tostring(opts2.Name or "Group")
+            box.Size = UDim2.new(1, 0, 0, 10)
+            box.AutomaticSize = Enum.AutomaticSize.Y
+            box.BackgroundColor3 = Color3.fromRGB(28, 32, 42)
+            box.BorderSizePixel = 0
+            box.Parent = page
+            local boxCorner = Instance.new("UICorner")
+            boxCorner.CornerRadius = UDim.new(0, 8)
+            boxCorner.Parent = box
+            local boxPad = Instance.new("UIPadding")
+            boxPad.PaddingTop = UDim.new(0, 8)
+            boxPad.PaddingBottom = UDim.new(0, 8)
+            boxPad.PaddingLeft = UDim.new(0, 8)
+            boxPad.PaddingRight = UDim.new(0, 8)
+            boxPad.Parent = box
+            local boxLayout = Instance.new("UIListLayout")
+            boxLayout.Padding = UDim.new(0, 5)
+            boxLayout.Parent = box
+
+            local heading = Instance.new("TextLabel")
+            heading.Size = UDim2.new(1, 0, 0, 24)
+            heading.BackgroundTransparency = 1
+            heading.Text = tostring(opts2.Name or "")
+            heading.TextColor3 = Color3.fromRGB(242, 244, 248)
+            heading.Font = Enum.Font.GothamBold
+            heading.TextSize = 14
+            heading.TextXAlignment = Enum.TextXAlignment.Left
+            heading.Parent = box
+
+            function group:CreateButton(opts3)
+                local btn = {}
+                local host = Instance.new("TextButton")
+                host.Size = UDim2.new(1, 0, 0, 36)
+                host.BackgroundColor3 = Color3.fromRGB(59, 130, 246)
+                host.BorderSizePixel = 0
+                host.Text = tostring(opts3.Name or "Button")
+                host.TextColor3 = Color3.fromRGB(255, 255, 255)
+                host.Font = Enum.Font.GothamSemibold
+                host.TextSize = 13
+                host.Parent = box
+                local corner = Instance.new("UICorner")
+                corner.CornerRadius = UDim.new(0, 6)
+                corner.Parent = host
+                host.Activated:Connect(function()
+                    if type(opts3.Callback) == "function" then
+                        task.spawn(opts3.Callback)
+                    end
+                end)
+                btn._title = host
+                btn._fillHost = host
+                function btn:SetTitle(text)
+                    host.Text = tostring(text)
+                end
+                function btn:Destroy()
+                    host:Destroy()
+                end
+                return btn
+            end
+
+            function group:CreateInput(opts3)
+                local boxInput = Instance.new("TextBox")
+                boxInput.Size = UDim2.new(1, 0, 0, 36)
+                boxInput.BackgroundColor3 = Color3.fromRGB(38, 43, 54)
+                boxInput.BorderSizePixel = 0
+                boxInput.Text = tostring(opts3.Default or "")
+                boxInput.PlaceholderText = tostring(opts3.Name or "Enter value")
+                boxInput.TextColor3 = Color3.fromRGB(242, 244, 248)
+                boxInput.PlaceholderColor3 = Color3.fromRGB(156, 163, 178)
+                boxInput.Font = Enum.Font.Gotham
+                boxInput.TextSize = 13
+                boxInput.ClearTextOnFocus = false
+                boxInput.Parent = box
+                local corner = Instance.new("UICorner")
+                corner.CornerRadius = UDim.new(0, 6)
+                corner.Parent = boxInput
+                boxInput.FocusLost:Connect(function()
+                    if type(opts3.Callback) == "function" then
+                        task.spawn(opts3.Callback, boxInput.Text)
+                    end
+                end)
+                return boxInput
+            end
+
+            function group:CreateToggle(opts3)
+                local state = opts3.CurrentValue == true
+                local host = Instance.new("TextButton")
+                host.Size = UDim2.new(1, 0, 0, 36)
+                host.BackgroundColor3 = state and Color3.fromRGB(34, 197, 94) or Color3.fromRGB(38, 43, 54)
+                host.BorderSizePixel = 0
+                host.Text = "  " .. tostring(opts3.Name or "Toggle")
+                host.TextColor3 = Color3.fromRGB(242, 244, 248)
+                host.Font = Enum.Font.GothamSemibold
+                host.TextSize = 13
+                host.TextXAlignment = Enum.TextXAlignment.Left
+                host.Parent = box
+                local corner = Instance.new("UICorner")
+                corner.CornerRadius = UDim.new(0, 6)
+                corner.Parent = host
+                host.Activated:Connect(function()
+                    state = not state
+                    host.BackgroundColor3 = state and Color3.fromRGB(34, 197, 94) or Color3.fromRGB(38, 43, 54)
+                    if type(opts3.Callback) == "function" then
+                        task.spawn(opts3.Callback, state)
+                    end
+                end)
+                local toggle = { _title = host, _fillHost = host }
+                function toggle:SetTitle(text)
+                    host.Text = "  " .. tostring(text)
+                end
+                function toggle:Destroy()
+                    host:Destroy()
+                end
+                return toggle
+            end
+
+            return group
+        end
+        return tab
+    end
+
+    function native:Notify(opts)
+        print("[APEX SCAN] " .. tostring(opts.Title or "Notice") .. ": " .. tostring(opts.Content or ""))
+    end
+    function native:Destroy()
+        if gui then gui:Destroy() end
+    end
+
+    return native
+end
+
 local okWin, errWin = pcall(function()
     Window = Airflow:CreateWindow({
         Name = "APEX SCANNER",
@@ -796,13 +1056,74 @@ if not okWin or not Window then
     end
 end
 
+if type(Window) ~= "table" or type(Window.CreateTab) ~= "function" then
+    print("[APEX SCANNER] Airflow tab API unavailable, using native UI")
+    Window = createNativeWindow("APEX SCANNER")
+end
+
 print("[APEX SCANNER] Window created, building tabs...")
 
 local function safeTab(name, icon)
+    local function compatTab(tab)
+        if type(tab) ~= "table" then return nil end
+        if type(tab.CreateGroupbox) ~= "function" then
+            pcall(function()
+                tab.CreateGroupbox = function(_, opts)
+                    local group = {}
+                    function group:CreateButton(btnOpts)
+                        if type(tab.CreateButton) == "function" then
+                            return tab:CreateButton(btnOpts)
+                        end
+                        return nil
+                    end
+                    function group:CreateToggle(toggleOpts)
+                        if type(tab.CreateToggle) == "function" then
+                            return tab:CreateToggle(toggleOpts)
+                        end
+                        return nil
+                    end
+                    function group:CreateInput(inputOpts)
+                        local inputName = tostring(inputOpts.Name or "Input")
+                        local inputDefault = tostring(inputOpts.Default or "")
+                        if type(tab.CreateButton) == "function" then
+                            return tab:CreateButton({
+                                Name = inputName .. ": " .. inputDefault,
+                                Desc = inputOpts.Desc,
+                                Callback = function()
+                                    if type(inputOpts.Callback) == "function" then
+                                        inputOpts.Callback(inputDefault)
+                                    end
+                                end,
+                            })
+                        end
+                        return nil
+                    end
+                    if type(tab.CreateButton) == "function" then
+                        pcall(function()
+                            tab:CreateButton({
+                                Name = "-- " .. tostring(opts.Name or "Group") .. " --",
+                                Desc = "",
+                                Callback = function() end,
+                            })
+                        end)
+                    end
+                    return group
+                end
+            end)
+        end
+        return tab
+    end
+
     local ok, tab = pcall(function() return Window:CreateTab({ Name = name, Icon = icon }) end)
-    if ok and tab then return tab end
+    if ok and tab then
+        tab = compatTab(tab)
+        if tab then return tab end
+    end
     local ok2, tab2 = pcall(function() return Window:CreateTab({ Name = name, Icon = "info" }) end)
-    if ok2 and tab2 then return tab2 end
+    if ok2 and tab2 then
+        tab2 = compatTab(tab2)
+        if tab2 then return tab2 end
+    end
     return nil
 end
 

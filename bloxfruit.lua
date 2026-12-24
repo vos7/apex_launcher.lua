@@ -1,4 +1,6 @@
--- APEX BLOX FRUITS v5.1
+-- APEX BLOX FRUITS v5.2
+-- Fixes: weapon selection (cycle button + no short-circuit), Quests module integration,
+-- non-blocking quest start, reordered NPC lookup, accepted-quest tracking
 
 if _G.ApexBF_Cleanup then pcall(_G.ApexBF_Cleanup) end
 
@@ -253,7 +255,9 @@ local S = {
     tweenFar=150, tweenNear=180,
     safeMode=false, safeHpPercent=35,
     encodedAttack=true,
-    questKey="", questIdx=1,
+    questKey="", questIdx=1, questMob="",
+    acceptedKey=nil, acceptedIdx=nil,
+    questStarting=false,
     savedPos=nil,
     statusText="Idle", debugAction="Idle", debugQuest="?", debugEnemies=0,
     running={}, conns={}, espCache={}, timers={}, noclipSaved={},
@@ -295,6 +299,78 @@ local function startLoop(name, fn)
 end
 
 local function stopLoop(name) S.running[name] = false end
+
+local QuestsMod = nil
+pcall(function()
+    local qs = RS:FindFirstChild("Quests")
+    if qs then QuestsMod = require(qs) end
+end)
+
+local EXCLUDED_QUESTS = { MarineQuest = true, BartiloQuest = true, CitizenQuest = true, Trainees = true }
+
+local function buildQuestsForSea(s)
+    local list = {}
+    for _, key in ipairs(SEA_QUESTS[s] or {}) do
+        local qs = QUESTS[key]
+        if qs then
+            for i, q in ipairs(qs) do
+                table.insert(list, {label=string.format("[Lv %d] %s #%d - %s", q[1], key, i, q[2]), key=key, idx=i, lv=q[1], name=q[2], task=q[3]})
+            end
+        end
+    end
+    return list
+end
+
+local function bestForLevel(s, lv)
+    local list = buildQuestsForSea(s)
+    if #list == 0 then return nil end
+    local best = nil
+    for _, q in ipairs(list) do
+        if lv >= q.lv then
+            if not best or q.lv >= best.lv then best = q end
+        end
+    end
+    return best or list[1]
+end
+
+local function getCurrentQuest()
+    local lvl = getLevel()
+    local sea = getSea()
+    if lvl >= 700 and sea == 1 then
+        return { Mob = "Galley Captain", NameQuest = "FountainQuest", ID = 2 }
+    end
+    if lvl >= 1500 and sea == 2 then
+        return { Mob = "Water Fighter", NameQuest = "ForgottenQuest", ID = 2 }
+    end
+    if QuestsMod then
+        local best, bl = nil, 0
+        local ok = pcall(function()
+            for name, quest in pairs(QuestsMod) do
+                if not EXCLUDED_QUESTS[name] then
+                    for id, v in pairs(quest) do
+                        local req = v.LevelReq
+                        if req and req <= lvl and bl <= req and type(v.Task) == "table" then
+                            for mob, cnt in pairs(v.Task) do
+                                if cnt > 1 then
+                                    best = { Mob = mob, NameQuest = name, ID = id }
+                                    bl = req
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+        if ok and best then return best end
+    end
+    local bq = bestForLevel(sea, lvl)
+    if bq then
+        local q = QUESTS[bq.key] and QUESTS[bq.key][bq.idx]
+        local mob = q and next(q[3]) or ""
+        return { Mob = mob, NameQuest = bq.key, ID = bq.idx }
+    end
+    return nil
+end
 
 local function getEnemies()
     local list = {}
@@ -371,9 +447,10 @@ end
 
 local function nearestMobByName(root, name)
     local best, bd
+    local nl = name:lower()
     for _, m in ipairs(getEnemies()) do
         local r = m:FindFirstChild("HumanoidRootPart")
-        if r and string.find(m.Name, name, 1, true) then
+        if r and string.find(m.Name:lower(), nl, 1, true) then
             local d = (r.Position - root.Position).Magnitude
             if not bd or d < bd then best, bd = m, d end
         end
@@ -385,8 +462,9 @@ local function findSpawn(name)
     local wo = workspace:FindFirstChild("_WorldOrigin")
     local spawns = wo and wo:FindFirstChild("EnemySpawns")
     if not spawns then return nil end
+    local nl = name:lower()
     for _, x in ipairs(spawns:GetChildren()) do
-        if string.find(x.Name, name, 1, true) then
+        if string.find(x.Name:lower(), nl, 1, true) then
             local pos = getPos(x)
             if pos then return pos end
         end
@@ -395,8 +473,9 @@ local function findSpawn(name)
 end
 
 local function findMobSpawn(name)
+    local nl = name:lower()
     for _, m in ipairs(RS:GetChildren()) do
-        if m:IsA("Model") and string.find(m.Name, name, 1, true) then
+        if m:IsA("Model") and string.find(m.Name:lower(), nl, 1, true) then
             local r = m:FindFirstChild("HumanoidRootPart")
             if r then return CFrame.new(r.Position + Vector3.new(0, 20, 0)) end
         end
@@ -407,7 +486,7 @@ local function findMobSpawn(name)
         local best
         local r = hrp()
         for _, x in ipairs(spawns:GetChildren()) do
-            if string.find(x.Name, name, 1, true) then
+            if string.find(x.Name:lower(), nl, 1, true) then
                 if not best or (r and (x.Position - r.Position).Magnitude < (best.Position - r.Position).Magnitude) then
                     best = x
                 end
@@ -422,9 +501,10 @@ local function findNpcNearMob(mob)
     local wo = workspace:FindFirstChild("_WorldOrigin")
     local spawns = wo and wo:FindFirstChild("EnemySpawns")
     local sp
+    local ml = mob:lower()
     if spawns then
         for _, x in ipairs(spawns:GetChildren()) do
-            if string.find(x.Name, mob, 1, true) then sp = x break end
+            if string.find(x.Name:lower(), ml, 1, true) then sp = x break end
         end
     end
     if not sp then return nil end
@@ -444,6 +524,10 @@ local function findNpcNearMob(mob)
 end
 
 local function findEnemySpawnPos(questKey, idx)
+    if S.questMob ~= "" then
+        local p = findSpawn(S.questMob)
+        if p then return p end
+    end
     local qs = QUESTS[questKey]
     if not qs then return nil end
     local q = qs[idx]
@@ -463,27 +547,25 @@ local function findEnemySpawnPos(questKey, idx)
 end
 
 local function findQuestNPCPos(questKey)
+    local cf = QUEST_NPC[questKey]
+    if cf then return cf.Position end
+    if S.questMob ~= "" then
+        local pos = findNpcNearMob(S.questMob)
+        if pos then return pos end
+    end
+    local qs = QUESTS[questKey]
+    if qs and qs[1] then
+        for name in pairs(qs[1][3]) do
+            local pos = findNpcNearMob(name)
+            if pos then return pos end
+        end
+    end
     local wo = workspace:FindFirstChild("_WorldOrigin")
     local locs = wo and wo:FindFirstChild("Locations")
     if locs then
         local p = locs:FindFirstChild(questKey)
         if p then
             local pos = getPos(p)
-            if pos then return pos end
-        end
-        local base = questKey:gsub("%d+$", "")
-        p = locs:FindFirstChild(base)
-        if p then
-            local pos = getPos(p)
-            if pos then return pos end
-        end
-    end
-    local cf = QUEST_NPC[questKey]
-    if cf then return cf.Position end
-    local qs = QUESTS[questKey]
-    if qs and qs[1] then
-        for name in pairs(qs[1][3]) do
-            local pos = findNpcNearMob(name)
             if pos then return pos end
         end
     end
@@ -496,7 +578,7 @@ local function equipWeaponByTip()
     local cur = c:FindFirstChildOfClass("Tool")
     if cur and cur.ToolTip == S.weaponType then return cur end
     local bp = LP:FindFirstChild("Backpack")
-    if not bp then return nil end
+    if not bp then return cur end
     for _, t in ipairs(bp:GetChildren()) do
         if t:IsA("Tool") and t.ToolTip == S.weaponType then
             pcall(function() h:EquipTool(t) end)
@@ -507,7 +589,7 @@ local function equipWeaponByTip()
         local any = bp:FindFirstChildOfClass("Tool")
         if any then pcall(function() h:EquipTool(any) end) return any end
     end
-    return nil
+    return cur
 end
 
 local function freezeEnemy(enemy)
@@ -573,7 +655,7 @@ local function attackSingle(enemy)
 
     fireAttack(head, targets)
 
-    local tool = char():FindFirstChildOfClass("Tool") or equipWeaponByTip()
+    local tool = equipWeaponByTip()
     if tool then
         pcall(function() tool:Activate() end)
         local lcr = tool:FindFirstChild("LeftClickRemote")
@@ -604,7 +686,7 @@ local function attackAura(radius)
     end
     if #targets > 0 and head then
         fireAttack(head, targets)
-        local tool = char():FindFirstChildOfClass("Tool") or equipWeaponByTip()
+        local tool = equipWeaponByTip()
         if tool then
             pcall(function() tool:Activate() end)
             pcall(function()
@@ -613,21 +695,6 @@ local function attackAura(radius)
             end)
         end
     end
-end
-
-local function matchQuestEnemies(questKey, idx)
-    local qs = QUESTS[questKey]
-    if not qs then return {} end
-    local q = qs[idx]
-    if not q then return {} end
-    local out = {}
-    for _, e in ipairs(getEnemies()) do
-        local en = e.Name:lower()
-        for name in pairs(q[3]) do
-            if en == name:lower() then table.insert(out, e) break end
-        end
-    end
-    return out
 end
 
 local function questActiveGui()
@@ -670,6 +737,11 @@ addConn(RunService.Heartbeat:Connect(function(dt)
         clearMove()
         return
     end
+    if not S.autoFarm and not moveState.isManual then
+        clearMove()
+        if clip then clip:Destroy() end
+        return
+    end
     if not clip then
         clip = Instance.new("BodyVelocity")
         clip.Name = "APEX_MoveClip"
@@ -706,30 +778,76 @@ addConn(RunService.Heartbeat:Connect(function(dt)
     end
 end))
 
-local function tryStartQuest()
+local function tryStartQuestAsync()
     if S.questKey == "" then return end
-    local root = hrp() if not root then return end
-    local npcPos = findQuestNPCPos(S.questKey)
-    if not npcPos then S.debugAction = "No NPC pos "..S.questKey return end
-    if (npcPos - root.Position).Magnitude > 10 then
-        if S.farmMoveMode == "Instant" then
-            root.CFrame = CFrame.new(npcPos + Vector3.new(0, 3, 0))
-            task.wait(0.4)
-        else
-            setMove(CFrame.new(npcPos + Vector3.new(0, 3, 0)), false, "questNPC", false)
+    if S.questStarting then return end
+    if not CommF then S.debugAction = "CommF missing" return end
+    S.questStarting = true
+    task.spawn(function()
+        local ok, err = pcall(function()
+            local root = hrp() if not root then return end
+            if not alive() then S.debugAction = "Dead (startquest)" return end
+
+            local npcPos = findQuestNPCPos(S.questKey)
+            if not npcPos then
+                S.debugAction = "No NPC pos "..S.questKey
+                notify("Quest", "No NPC position for "..S.questKey, "warning")
+                return
+            end
+
+            if (npcPos - root.Position).Magnitude > 15 then
+                if S.farmMoveMode == "Instant" then
+                    root.CFrame = CFrame.new(npcPos + Vector3.new(0, 3, 0))
+                    task.wait(0.5)
+                else
+                    S.debugAction = "Tween to NPC "..S.questKey
+                    setMove(CFrame.new(npcPos + Vector3.new(0, 3, 0)), false, "questNPC", false)
+                    local t0 = tick()
+                    while moveState.target and tick() - t0 < 20 do
+                        if not S.autoFarm then break end
+                        task.wait(0.1)
+                    end
+                    if moveState.target then clearMove() end
+                    task.wait(0.3)
+                end
+            end
+
+            if not S.autoFarm then return end
+            local r2 = hrp()
+            if not r2 then return end
+            local atNpc = (r2.Position - npcPos).Magnitude < 25
+            if not atNpc then
+                S.debugAction = "Not at NPC ("..math.floor((r2.Position - npcPos).Magnitude).."m)"
+            end
+
+            S.debugAction = "StartQuest "..S.questKey.." #"..S.questIdx
+            invokeComm("StartQuest", S.questKey, S.questIdx)
+
             local t0 = tick()
-            while moveState.target and tick() - t0 < 15 do task.wait(0.1) end
-        end
-    end
-    invokeComm("StartQuest", S.questKey, S.questIdx)
-    S.debugAction = "StartQuest "..S.questKey.." #"..S.questIdx
-    local t0 = tick()
-    while tick() - t0 < 2 and not questActiveGui() do task.wait(0.1) end
-    if not questActiveGui() then
-        invokeComm("AbandonQuest")
-        task.wait(0.3)
-        invokeComm("StartQuest", S.questKey, S.questIdx)
-    end
+            while tick() - t0 < 2 and not questActiveGui() do task.wait(0.1) end
+
+            if questActiveGui() then
+                S.acceptedKey = S.questKey
+                S.acceptedIdx = S.questIdx
+                S.debugAction = "Quest accepted"
+            else
+                invokeComm("AbandonQuest")
+                task.wait(0.3)
+                invokeComm("StartQuest", S.questKey, S.questIdx)
+                t0 = tick()
+                while tick() - t0 < 2 and not questActiveGui() do task.wait(0.1) end
+                if questActiveGui() then
+                    S.acceptedKey = S.questKey
+                    S.acceptedIdx = S.questIdx
+                    S.debugAction = "Quest accepted (retry)"
+                else
+                    S.debugAction = "Quest accept failed"
+                end
+            end
+        end)
+        if not ok then warn("[APEX] tryStartQuest: "..tostring(err)) end
+        S.questStarting = false
+    end)
 end
 
 local function farmLoop()
@@ -746,6 +864,21 @@ local function farmLoop()
         end
     end
 
+    if S.autoQuest then
+        local q = getCurrentQuest()
+        if q then
+            if q.NameQuest ~= S.questKey or q.ID ~= S.questIdx then
+                S.questKey = q.NameQuest
+                S.questIdx = q.ID
+                S.questMob = q.Mob
+                S.acceptedKey = nil
+                S.acceptedIdx = nil
+            elseif S.questMob == "" then
+                S.questMob = q.Mob
+            end
+        end
+    end
+
     if not throttle("farm", S.attackDelay) then return end
 
     if S.autoBuso and throttle("buso", 1.5) then
@@ -755,25 +888,44 @@ local function farmLoop()
         end
     end
 
-    local hasQuest = questActiveGui()
-    if not hasQuest then
-        local curQ = invokeComm("GetCurrentQuest")
-        if not curQ then curQ = invokeComm("getCurrentQuest") end
-        if type(curQ) == "string" and curQ ~= "" and curQ ~= "nil" then hasQuest = true end
-        if type(curQ) == "table" and #curQ > 0 then hasQuest = true end
+    local qActive = questActiveGui()
+    local hasQuest = false
+
+    if qActive then
+        if S.acceptedKey == S.questKey and S.acceptedIdx == S.questIdx then
+            hasQuest = true
+        else
+            if throttle("abandon", 2) then
+                S.debugAction = "Abandon mismatched quest"
+                invokeComm("AbandonQuest")
+                S.acceptedKey = nil
+                S.acceptedIdx = nil
+            end
+            return
+        end
     end
 
-    S.debugQuest = hasQuest and "active" or "none"
+    S.debugQuest = hasQuest and ("active:"..S.questMob) or "none"
 
     if S.autoQuest and not hasQuest then
-        if throttle("startq", 1.5) then tryStartQuest() end
-        return
+        if S.questKey ~= "" then
+            if throttle("startq", 1.5) and not S.questStarting then
+                tryStartQuestAsync()
+            end
+            return
+        end
     end
 
     local root = hrp() if not root then return end
     local enemies = getEnemies()
-    if S.targetOnly and hasQuest and S.autoQuest then
-        local qE = matchQuestEnemies(S.questKey, S.questIdx)
+    if S.targetOnly and S.autoQuest and S.questMob ~= "" then
+        local qE = {}
+        local ml = S.questMob:lower()
+        for _, e in ipairs(enemies) do
+            if string.find(e.Name:lower(), ml, 1, true) then
+                table.insert(qE, e)
+            end
+        end
         if #qE > 0 then enemies = qE end
     end
     S.debugEnemies = #enemies
@@ -816,9 +968,9 @@ local function farmLoop()
         local spawnPos = findEnemySpawnPos(S.questKey, S.questIdx)
         if spawnPos and (spawnPos - root.Position).Magnitude > 50 then
             setMove(CFrame.new(spawnPos + Vector3.new(0, 15, 15)), S.farmMoveMode == "Instant", "spawn", false)
-            S.debugAction = "Moving spawn"
+            S.debugAction = "Moving spawn "..S.questMob
         else
-            S.debugAction = "Wait spawn"
+            S.debugAction = "Wait spawn "..S.questMob
         end
     end
 end
@@ -1217,34 +1369,12 @@ local seaNum = getSea()
 local level = getLevel()
 local seaLabel = "Sea "..tostring(seaNum)
 
-local function buildQuestsForSea(s)
-    local list = {}
-    for _, key in ipairs(SEA_QUESTS[s] or {}) do
-        local qs = QUESTS[key]
-        if qs then
-            for i, q in ipairs(qs) do
-                table.insert(list, {label=string.format("[Lv %d] %s #%d - %s", q[1], key, i, q[2]), key=key, idx=i, lv=q[1], name=q[2], task=q[3]})
-            end
-        end
-    end
-    return list
+local initQ = getCurrentQuest()
+if initQ then
+    S.questKey = initQ.NameQuest
+    S.questIdx = initQ.ID
+    S.questMob = initQ.Mob
 end
-
-local function bestForLevel(s, lv)
-    local list = buildQuestsForSea(s)
-    if #list == 0 then return nil end
-    local best = nil
-    for _, q in ipairs(list) do
-        if lv >= q.lv then
-            if not best or q.lv >= best.lv then best = q end
-        end
-    end
-    return best or list[1]
-end
-
-local currentQuests = buildQuestsForSea(seaNum)
-local bestQuest = bestForLevel(seaNum, level)
-if bestQuest then S.questKey = bestQuest.key S.questIdx = bestQuest.idx end
 
 local cleanedUp = false
 
@@ -1313,9 +1443,11 @@ if FarmTab then
         Callback = function(v)
             S.autoFarm = v
             if v then
-                if S.questKey == "" then
-                    local bq = bestForLevel(getSea(), getLevel())
-                    if bq then S.questKey = bq.key S.questIdx = bq.idx end
+                local q = getCurrentQuest()
+                if q then
+                    S.questKey = q.NameQuest
+                    S.questIdx = q.ID
+                    S.questMob = q.Mob
                 end
                 clearMove()
                 startLoop("farm", farmLoop)
@@ -1324,6 +1456,7 @@ if FarmTab then
                 stopLoop("farm")
                 clearMove()
                 S.statusText = "Idle"
+                S.questStarting = false
             end
         end,
     })
@@ -1352,27 +1485,50 @@ if FarmTab then
     local questGroup = FarmTab:CreateGroupbox({Name = "Quest and Status"})
     questGroup:CreateInput({Name = "Quest Key", Desc = "Example: JungleQuest", Default = tostring(S.questKey), Callback = function(v)
         local key = tostring(v or "")
-        if QUESTS[key] then S.questKey = key else notify("Quest", "Unknown quest key", "error") end
+        if QUESTS[key] then
+            S.questKey = key
+            local q = QUESTS[key][S.questIdx]
+            if q then S.questMob = next(q[3]) or "" end
+        else
+            notify("Quest", "Unknown quest key", "error")
+        end
     end})
     questGroup:CreateInput({Name = "Quest Index", Desc = "Quest step number", Default = tostring(S.questIdx), Callback = function(v)
         local n = numberInput(v)
-        if n then S.questIdx = math.max(1, math.floor(n)) end
+        if n then
+            S.questIdx = math.max(1, math.floor(n))
+            local q = QUESTS[S.questKey] and QUESTS[S.questKey][S.questIdx]
+            if q then S.questMob = next(q[3]) or "" end
+        end
     end})
-    questGroup:CreateButton({Name = "Force Start Selected Quest", Desc = "Start quest now", Callback = function() if S.questKey ~= "" then task.spawn(tryStartQuest) end end})
-    questGroup:CreateButton({Name = "Abandon Current Quest", Desc = "Cancel active quest", Callback = function() invokeComm("AbandonQuest") S.debugAction = "Abandoned quest" end})
+    questGroup:CreateButton({Name = "Force Start Selected Quest", Desc = "Start quest now", Callback = function()
+        S.acceptedKey = nil
+        S.acceptedIdx = nil
+        S.questStarting = false
+        tryStartQuestAsync()
+    end})
+    questGroup:CreateButton({Name = "Abandon Current Quest", Desc = "Cancel active quest", Callback = function()
+        invokeComm("AbandonQuest")
+        S.acceptedKey = nil
+        S.acceptedIdx = nil
+        S.debugAction = "Abandoned quest"
+    end})
     questGroup:CreateButton({Name = "Refresh Sea and Level", Desc = "Refresh current profile", Callback = function()
         seaNum = getSea()
         level = getLevel()
         seaLabel = "Sea "..tostring(seaNum)
-        currentQuests = buildQuestsForSea(seaNum)
-        bestQuest = bestForLevel(seaNum, level)
-        if bestQuest then S.questKey = bestQuest.key S.questIdx = bestQuest.idx end
-        notify("Refreshed", seaLabel.." | Lv "..tostring(level), "success")
+        local q = getCurrentQuest()
+        if q then
+            S.questKey = q.NameQuest
+            S.questIdx = q.ID
+            S.questMob = q.Mob
+        end
+        notify("Refreshed", seaLabel.." | Lv "..tostring(level).." | "..tostring(S.questKey).." #"..tostring(S.questIdx), "success")
     end})
     questGroup:CreateInput({Name = "Boss Name", Desc = "Leave empty for all bosses", Default = "", Callback = function(v) S.bossName = tostring(v or "") end})
 
-    local statusAction = questGroup:CreateButton({Name = "Action: Idle", Desc = "Live status", Callback = function() notify("Status", S.statusText, "info") end})
-    local statusQuest = questGroup:CreateButton({Name = "Quest: none", Desc = "Live quest status", Callback = function() notify("Quest", S.debugQuest, "info") end})
+    local statusAction = questGroup:CreateButton({Name = "Action: Idle", Desc = "Live status", Callback = function() notify("Status", S.debugAction, "info") end})
+    local statusQuest = questGroup:CreateButton({Name = "Quest: none", Desc = "Live quest status", Callback = function() notify("Quest", S.debugQuest.." | "..S.questKey.." #"..S.questIdx.." ("..S.questMob..")", "info") end})
     local statusEnemies = questGroup:CreateButton({Name = "Enemies: 0", Desc = "Visible enemies", Callback = function() notify("Enemies", tostring(S.debugEnemies), "info") end})
     setLoop("statusLoop", true, RunService.Heartbeat, function()
         if tick() - (S.timers.statusUi or 0) < 0.7 then return end
@@ -1385,10 +1541,24 @@ end
 
 if CombatTab then
     local attack = CombatTab:CreateGroupbox({Name = "Attack"})
-    attack:CreateInput({Name = "Weapon Type", Desc = "Melee, Sword, Gun, or Blox Fruit", Default = "Melee", Callback = function(v)
-        local t = tostring(v or "")
-        if t == "Melee" or t == "Sword" or t == "Gun" or t == "Blox Fruit" then S.weaponType = t end
-    end})
+
+    local weaponOptions = { "Melee", "Sword", "Gun", "Blox Fruit" }
+    local weaponIdx = 1
+    for i, w in ipairs(weaponOptions) do
+        if w == S.weaponType then weaponIdx = i break end
+    end
+    local weaponBtn
+    weaponBtn = attack:CreateButton({
+        Name = "Weapon: " .. weaponOptions[weaponIdx],
+        Desc = "Tap to cycle farming weapon",
+        Callback = function()
+            weaponIdx = weaponIdx % #weaponOptions + 1
+            S.weaponType = weaponOptions[weaponIdx]
+            setBtnTitle(weaponBtn, "Weapon: " .. S.weaponType)
+            notify("Weapon", "Farming weapon set to " .. S.weaponType, "info")
+        end,
+    })
+
     attack:CreateToggle({Name = "Encoded Attack", Desc = "Use seed+XOR anti-detection", Flag = "encattack", CurrentValue = true, Callback = function(v)
         S.encodedAttack = v
         if v then scanIdRemote() end
@@ -1569,9 +1739,6 @@ setLoop("seaLoop", true, RunService.Heartbeat, function()
     if newSea ~= seaNum then
         seaNum = newSea
         seaLabel = "Sea "..tostring(seaNum)
-        currentQuests = buildQuestsForSea(seaNum)
-        bestQuest = bestForLevel(seaNum, newLevel)
-        if bestQuest then S.questKey = bestQuest.key S.questIdx = bestQuest.idx end
         notify("Sea Changed", seaLabel.." | Lv "..tostring(newLevel), "info")
     end
     if newLevel ~= level then level = newLevel end
@@ -1601,4 +1768,4 @@ _G.ApexBF_Cleanup = function()
     _G.ApexBF_Cleanup = nil
 end
 
-notify("APEX BLOX FRUITS", seaLabel.." | Lv "..tostring(level).." | v5.1", "info")
+notify("APEX BLOX FRUITS", seaLabel.." | Lv "..tostring(level).." | "..tostring(S.questKey).." #"..tostring(S.questIdx).." | v5.2", "info")

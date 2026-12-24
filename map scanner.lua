@@ -88,9 +88,59 @@ local function loadAirflow()
         end
         return nil
     end
+
+    print("[APEX SCANNER] Stage 1: cache")
+
+    if type(isfile) == "function" and isfile(AIRFLOW_CACHE) then
+        local ok, src = pcall(readfile, AIRFLOW_CACHE)
+        if ok and type(src) == "string" and #src > 500 then
+            local lib = trySource(src)
+            if lib then
+                print("[APEX SCANNER] Loaded from cache (" .. #src .. " bytes)")
+                return lib
+            end
+        end
+    else
+        print("[APEX SCANNER] No cache file, going to network")
+    end
+
+    print("[APEX SCANNER] Stage 2: network")
     local url = "https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau"
-    local ok, src = pcall(game.HttpGet, game, url)
-    if ok and type(src) == "string" and #src > 1000 then
+    local src = nil
+
+    if type(request) == "function" then
+        local ok, r = pcall(request, { Url = url, Method = "GET", Timeout = 10 })
+        if ok and type(r) == "table" and r.StatusCode == 200 and type(r.Body) == "string" then
+            src = r.Body
+            print("[APEX SCANNER] Fetched via request()")
+        end
+    end
+
+    if not src and type(http_request) == "function" then
+        local ok, r = pcall(http_request, { Url = url, Method = "GET" })
+        if ok and type(r) == "table" and r.StatusCode == 200 and type(r.Body) == "string" then
+            src = r.Body
+            print("[APEX SCANNER] Fetched via http_request()")
+        end
+    end
+
+    if not src and type(syn) == "table" and type(syn.request) == "function" then
+        local ok, r = pcall(syn.request, { Url = url, Method = "GET" })
+        if ok and type(r) == "table" and r.StatusCode == 200 and type(r.Body) == "string" then
+            src = r.Body
+            print("[APEX SCANNER] Fetched via syn.request()")
+        end
+    end
+
+    if not src then
+        local ok, s = pcall(game.HttpGet, game, url)
+        if ok and type(s) == "string" then
+            src = s
+            print("[APEX SCANNER] Fetched via HttpGet()")
+        end
+    end
+
+    if src and #src > 1000 then
         local lib = trySource(src)
         if lib then
             pcall(function()
@@ -98,16 +148,12 @@ local function loadAirflow()
                     writefile(AIRFLOW_CACHE, src)
                 end
             end)
+            print("[APEX SCANNER] Loaded from GitHub")
             return lib
         end
     end
-    if type(isfile) == "function" and isfile(AIRFLOW_CACHE) then
-        local ok2, src2 = pcall(readfile, AIRFLOW_CACHE)
-        if ok2 and type(src2) == "string" then
-            local lib = trySource(src2)
-            if lib then return lib end
-        end
-    end
+
+    print("[APEX SCANNER] Airflow load FAILED")
     return nil
 end
 
@@ -724,11 +770,7 @@ local function parseArgs(text)
     return args
 end
 
-pcall(function()
-    if type(Airflow.PreloadIcons) == "function" then
-        Airflow:PreloadIcons()
-    end
-end)
+print("[APEX SCANNER] Creating window...")
 
 local okWin, errWin = pcall(function()
     Window = Airflow:CreateWindow({
@@ -741,8 +783,21 @@ local okWin, errWin = pcall(function()
 end)
 
 if not okWin or not Window then
-    error("CreateWindow failed: " .. tostring(errWin))
+    print("[APEX SCANNER] CreateWindow full params failed: " .. tostring(errWin))
+    print("[APEX SCANNER] Trying minimal CreateWindow...")
+    local ok2, w = pcall(function()
+        return Airflow:CreateWindow({ Name = "APEX SCANNER" })
+    end)
+    if ok2 and w then
+        Window = w
+        print("[APEX SCANNER] Minimal CreateWindow OK")
+    else
+        print("[APEX SCANNER] FATAL: minimal CreateWindow failed too: " .. tostring(w))
+        return
+    end
 end
+
+print("[APEX SCANNER] Window created, building tabs...")
 
 local function safeTab(name, icon)
     local ok, tab = pcall(function() return Window:CreateTab({ Name = name, Icon = icon }) end)

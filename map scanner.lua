@@ -16,6 +16,7 @@ local LP = Players.LocalPlayer
 
 local CONFIG_FILE = "ApexBH_Settings.json"
 local AIRFLOW_CACHE = "Airflow_Cache.luau"
+local PAGE_SIZE = 30
 
 local S = {
     spyOnStart = false,
@@ -43,6 +44,7 @@ local spyHookFn = nil
 local oldNamecall = nil
 local testerResult = ""
 local Window = nil
+local spyRefreshFn = nil
 
 local conns = {}
 local loops = {}
@@ -84,42 +86,28 @@ local function loadAirflow()
         if type(genv.Airflow) == "table" and type(genv.Airflow.CreateWindow) == "function" then
             return genv.Airflow
         end
-        print("[APEX SCANNER] Airflow returned unexpected type: " .. typeof(res))
         return nil
     end
-
-    local urls = {
-        "https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau",
-    }
-
-    for _, u in ipairs(urls) do
-        local ok, src = pcall(game.HttpGet, game, u)
-        if ok and type(src) == "string" and #src > 1000 then
-            local lib = trySource(src)
-            if lib then
-                pcall(function()
-                    if type(writefile) == "function" then
-                        writefile(AIRFLOW_CACHE, src)
-                    end
-                end)
-                return lib
-            end
-        else
-            print("[APEX SCANNER] Airflow HTTP fail: " .. tostring(u) .. " -> " .. tostring(src))
+    local url = "https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau"
+    local ok, src = pcall(game.HttpGet, game, url)
+    if ok and type(src) == "string" and #src > 1000 then
+        local lib = trySource(src)
+        if lib then
+            pcall(function()
+                if type(writefile) == "function" then
+                    writefile(AIRFLOW_CACHE, src)
+                end
+            end)
+            return lib
         end
     end
-
     if type(isfile) == "function" and isfile(AIRFLOW_CACHE) then
-        local ok, src = pcall(readfile, AIRFLOW_CACHE)
-        if ok and type(src) == "string" then
-            local lib = trySource(src)
-            if lib then
-                print("[APEX SCANNER] Airflow loaded from local cache")
-                return lib
-            end
+        local ok2, src2 = pcall(readfile, AIRFLOW_CACHE)
+        if ok2 and type(src2) == "string" then
+            local lib = trySource(src2)
+            if lib then return lib end
         end
     end
-
     return nil
 end
 
@@ -776,273 +764,137 @@ local PlayersTab = safeTab("Players", "users")
 local VulnTab = safeTab("Vulnerabilities", "bug")
 local LabTab = safeTab("Remote Lab", "terminal")
 
-local function findContainerByInstance(inst)
-    if typeof(inst) ~= "Instance" then return nil end
-    local ok, list = pcall(function() return inst:FindFirstChildWhichIsA("UIListLayout", true) end)
-    if ok and list and list.Parent then return list.Parent end
-    local ok2, sf = pcall(function() return inst:FindFirstChildWhichIsA("ScrollingFrame", true) end)
-    if ok2 and sf then return sf end
-    if inst:IsA("Frame") or inst:IsA("ScrollingFrame") or inst:IsA("CanvasGroup") then
-        return inst
-    end
-    return nil
+local function setBtnTitle(btn, text)
+    if type(btn) ~= "table" then return end
+    pcall(function()
+        if type(btn.SetTitle) == "function" then
+            btn:SetTitle(text)
+            return
+        end
+        if btn._title and typeof(btn._title) == "Instance" then
+            if btn._title:IsA("TextLabel") or btn._title:IsA("TextButton") then
+                btn._title.Text = text
+            else
+                local lbl = btn._title:FindFirstChildWhichIsA("TextLabel", true)
+                if lbl then lbl.Text = text end
+            end
+        end
+    end)
 end
 
-local function extractContainer(gb)
-    if not gb then return nil end
-    local probeName = "APEX_PROBE_" .. tostring(math.random(100000, 999999))
-    local probeObj = nil
+local function destroyBtn(btn)
+    if type(btn) ~= "table" then return end
     pcall(function()
-        probeObj = gb:CreateButton({
-            Name = probeName,
-            Desc = "probe",
-            Callback = function() end,
-        })
+        if type(btn.Destroy) == "function" then
+            local ok = pcall(function() btn:Destroy() end)
+            if ok then return end
+        end
+        local host = btn._fillHost
+        if host and typeof(host) == "Instance" and host.Parent then
+            local par = host.Parent
+            local childCount = #par:GetChildren()
+            if childCount <= 4 then
+                par:Destroy()
+            else
+                host:Destroy()
+            end
+        end
     end)
-    task.wait(0.03)
-
-    local function getProbeInstance(obj)
-        if typeof(obj) == "Instance" then return obj end
-        if type(obj) ~= "table" then return nil end
-        local keys = {
-            "_fillHost", "Instance", "Frame", "Button", "Object",
-            "Element", "Gui", "Root", "Holder", "_title"
-        }
-        for _, k in ipairs(keys) do
-            local ok, v = pcall(function() return obj[k] end)
-            if ok and typeof(v) == "Instance" then return v end
-        end
-        for _, v in pairs(obj) do
-            if typeof(v) == "Instance" then return v end
-        end
-        return nil
-    end
-
-    local rowInst = getProbeInstance(probeObj)
-
-    local function findUp(inst)
-        local cur = inst
-        for _ = 1, 12 do
-            if not cur or not cur.Parent then break end
-            local p = cur.Parent
-            if p:FindFirstChildOfClass("UIListLayout")
-                or p:FindFirstChildOfClass("UIGridLayout")
-                or p:IsA("ScrollingFrame") then
-                return p, cur
-            end
-            cur = p
-        end
-        return nil, inst
-    end
-
-    local container, destroyTarget = nil, nil
-    if rowInst then
-        container, destroyTarget = findUp(rowInst)
-        if not container and rowInst.Parent then
-            container = rowInst.Parent
-            destroyTarget = rowInst
-        end
-    end
-
-    if not container then
-        local roots = {}
-        local okH, hui = pcall(function() return gethui and gethui() end)
-        if okH and hui then table.insert(roots, hui) end
-        local pg = LP:FindFirstChild("PlayerGui")
-        if pg then table.insert(roots, pg) end
-        local cg = nil
-        pcall(function() cg = game:GetService("CoreGui") end)
-        if cg then table.insert(roots, cg) end
-
-        for _, root in ipairs(roots) do
-            local okD, desc = pcall(function() return root:GetDescendants() end)
-            if okD and desc then
-                for _, d in ipairs(desc) do
-                    if (d:IsA("TextLabel") or d:IsA("TextButton")) and d.Text == probeName then
-                        local c, dt = findUp(d)
-                        if c then
-                            container = c
-                            destroyTarget = dt
-                            break
-                        end
-                    end
-                end
-            end
-            if container then break end
-        end
-    end
-
-    if destroyTarget and destroyTarget ~= container then
-        pcall(function() destroyTarget:Destroy() end)
-    elseif rowInst then
-        pcall(function() rowInst:Destroy() end)
-    end
-
-    return container
 end
 
 local listRefreshers = {}
 
-local function makeList(groupbox, itemsRef, formatter, placeholder, height, maxRender)
+local function makeList(groupbox, itemsRef, formatter, placeholder)
     local searchText = ""
-    local pageSize = maxRender or 60
-    local currentCap = pageSize
+    local currentCap = PAGE_SIZE
+    local itemButtons = {}
+    local moreBtn = nil
 
-    local holder = Instance.new("Frame")
-    holder.Size = UDim2.new(1, -8, 0, height or 340)
-    holder.LayoutOrder = -1
-    holder.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
-    holder.BorderSizePixel = 0
-
-    local hc = Instance.new("UICorner")
-    hc.CornerRadius = UDim.new(0, 8)
-    hc.Parent = holder
-
-    local hs = Instance.new("UIStroke")
-    hs.Color = Color3.fromRGB(60, 80, 140)
-    hs.Thickness = 1
-    hs.Transparency = 0.5
-    hs.Parent = holder
-
-    local countLbl = Instance.new("TextLabel")
-    countLbl.Size = UDim2.new(1, -16, 0, 18)
-    countLbl.Position = UDim2.new(0, 8, 0, 4)
-    countLbl.BackgroundTransparency = 1
-    countLbl.TextColor3 = Color3.fromRGB(180, 180, 200)
-    countLbl.Font = Enum.Font.Gotham
-    countLbl.TextSize = 12
-    countLbl.TextXAlignment = Enum.TextXAlignment.Left
-    countLbl.Text = ""
-    countLbl.Parent = holder
-
-    local scroll = Instance.new("ScrollingFrame")
-    scroll.Size = UDim2.new(1, -8, 1, -28)
-    scroll.Position = UDim2.new(0, 4, 0, 24)
-    scroll.BackgroundTransparency = 1
-    scroll.BorderSizePixel = 0
-    scroll.ScrollBarThickness = 4
-    scroll.ScrollBarImageColor3 = Color3.fromRGB(80, 110, 210)
-    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    scroll.Parent = holder
-
-    local ll = Instance.new("UIListLayout")
-    ll.Padding = UDim.new(0, 4)
-    ll.SortOrder = Enum.SortOrder.LayoutOrder
-    ll.Parent = scroll
-
-    local render
-    render = function()
-        for _, c in ipairs(scroll:GetChildren()) do
-            if c:IsA("TextButton") then
-                pcall(function() c:Destroy() end)
-            end
-        end
-
+    local function getFiltered()
         local items = itemsRef()
-        local filtered = {}
+        if searchText == "" then return items end
         local q = searchText:lower()
+        local filtered = {}
         for _, it in ipairs(items) do
-            if q == "" then
+            local hay = (it.name or "") .. "|" .. (it.path or "") .. "|" ..
+                (it.parent or "") .. "|" .. (it.class or "") .. "|" ..
+                tostring(it.value or "") .. "|" .. tostring(it.argsText or "")
+            if hay:lower():find(q, 1, true) then
                 table.insert(filtered, it)
-            else
-                local hay = (it.name or "") .. " " .. (it.path or "") .. " "
-                    .. (it.parent or "") .. " " .. (it.class or "") .. " "
-                    .. tostring(it.value or "") .. " " .. tostring(it.argsText or "")
-                if hay:lower():find(q, 1, true) then
-                    table.insert(filtered, it)
-                end
             end
         end
+        return filtered
+    end
 
+    local refresh
+    refresh = function()
+        for _, b in ipairs(itemButtons) do
+            destroyBtn(b)
+        end
+        table.clear(itemButtons)
+
+        local filtered = getFiltered()
         local cap = math.min(#filtered, currentCap)
-        countLbl.Text = "Showing " .. cap .. " of " .. #filtered
 
         for i = 1, cap do
             local it = filtered[i]
-            local btn = Instance.new("TextButton")
-            btn.Size = UDim2.new(1, 0, 0, 32)
-            btn.BackgroundColor3 = Color3.fromRGB(28, 30, 40)
-            btn.BorderSizePixel = 0
-            btn.Text = "  " .. formatter(it, true)
-            btn.TextColor3 = it.interesting
-                and Color3.fromRGB(255, 200, 100)
-                or Color3.fromRGB(230, 230, 240)
-            btn.Font = Enum.Font.Gotham
-            btn.TextSize = 12
-            btn.TextXAlignment = Enum.TextXAlignment.Left
-            btn.TextTruncate = Enum.TextTruncate.AtEnd
-            btn.LayoutOrder = i
-            btn.Parent = scroll
+            local label = formatter(it, true)
+            if #label > 75 then label = label:sub(1, 72) .. "..." end
 
-            local bc = Instance.new("UICorner")
-            bc.CornerRadius = UDim.new(0, 6)
-            bc.Parent = btn
-
-            btn.Activated:Connect(function()
-                local txt = formatter(it, false)
-                copyText(txt)
-                notify({ Title = "Copied", Content = txt, Type = "success", Duration = 4 })
-            end)
+            local btn = groupbox:CreateButton({
+                Name = label,
+                Desc = "Tap to copy full info",
+                Callback = function()
+                    local txt = formatter(it, false)
+                    copyText(txt)
+                    notify({ Title = "Copied", Content = txt, Type = "success", Duration = 3 })
+                end,
+            })
+            table.insert(itemButtons, btn)
         end
 
-        if #filtered > cap then
-            local moreBtn = Instance.new("TextButton")
-            moreBtn.Size = UDim2.new(1, 0, 0, 30)
-            moreBtn.BackgroundColor3 = Color3.fromRGB(35, 42, 68)
-            moreBtn.BorderSizePixel = 0
-            moreBtn.Text = "Load More (+" .. pageSize .. ")  [" .. cap .. " / " .. #filtered .. "]"
-            moreBtn.TextColor3 = Color3.fromRGB(140, 180, 255)
-            moreBtn.Font = Enum.Font.Gotham
-            moreBtn.TextSize = 12
-            moreBtn.LayoutOrder = cap + 1
-            moreBtn.Parent = scroll
-
-            local mc = Instance.new("UICorner")
-            mc.CornerRadius = UDim.new(0, 6)
-            mc.Parent = moreBtn
-
-            moreBtn.Activated:Connect(function()
-                currentCap = currentCap + pageSize
-                pcall(render)
-            end)
+        if moreBtn then
+            setBtnTitle(moreBtn, "Load More  [" .. cap .. " / " .. #filtered .. "]")
         end
     end
 
     groupbox:CreateInput({
         Name = "Search",
-        Desc = placeholder or "Filter by name or path",
+        Desc = placeholder or "Filter items",
         Default = "",
         Callback = function(v)
             searchText = tostring(v or "")
-            currentCap = pageSize
-            pcall(render)
+            currentCap = PAGE_SIZE
+            refresh()
+        end,
+    })
+
+    moreBtn = groupbox:CreateButton({
+        Name = "Load More  [0 / 0]",
+        Desc = "Show next page",
+        Callback = function()
+            currentCap = currentCap + PAGE_SIZE
+            refresh()
         end,
     })
 
     groupbox:CreateButton({
         Name = "Refresh",
-        Desc = "Reload list from scan",
+        Desc = "Reload current tab",
         Callback = function()
-            currentCap = pageSize
-            pcall(render)
-            notify({ Title = "List", Content = "Refreshed", Type = "success" })
+            currentCap = PAGE_SIZE
+            refresh()
         end,
     })
 
     groupbox:CreateButton({
         Name = "Copy Visible",
-        Desc = "Copy filtered items",
+        Desc = "Copy filtered to clipboard",
         Callback = function()
+            local filtered = getFiltered()
             local lines = {}
-            local q = searchText:lower()
-            for _, it in ipairs(itemsRef()) do
-                local hay = (it.name or "") .. " " .. (it.path or "") .. " "
-                    .. (it.parent or "") .. " " .. (it.class or "") .. " "
-                    .. tostring(it.value or "") .. " " .. tostring(it.argsText or "")
-                if q == "" or hay:lower():find(q, 1, true) then
-                    table.insert(lines, formatter(it, false))
-                end
+            for _, it in ipairs(filtered) do
+                table.insert(lines, formatter(it, false))
             end
             copyText(table.concat(lines, "\n"))
             notify({ Title = "Copied", Content = #lines .. " items", Type = "success" })
@@ -1062,16 +914,8 @@ local function makeList(groupbox, itemsRef, formatter, placeholder, height, maxR
         end,
     })
 
-    task.wait(0.05)
-    local cont = extractContainer(groupbox)
-    if cont then
-        holder.Parent = cont
-    else
-        print("[APEX SCANNER] Warning: list container not found for " .. tostring(placeholder))
-    end
-
-    table.insert(listRefreshers, render)
-    return render
+    table.insert(listRefreshers, refresh)
+    return refresh
 end
 
 local function fmtRemote(it, compact)
@@ -1081,8 +925,8 @@ local function fmtRemote(it, compact)
         elseif it.class == "UnreliableRemoteEvent" then cls = "URE"
         elseif it.class == "BindableEvent" then cls = "BE"
         elseif it.class == "BindableFunction" then cls = "BF" end
-        return cls .. "  " .. it.name .. "  |  " .. it.parent
-            .. (it.interesting and ("  [" .. it.interesting .. "]") or "")
+        return cls .. " | " .. it.name .. " | " .. it.parent
+            .. (it.interesting and (" [" .. it.interesting .. "]") or "")
     end
     return "PATH: " .. it.path .. "\nLUA: " .. it.lua
         .. "\nCLASS: " .. it.class .. "\nPARENT: " .. it.parent
@@ -1094,8 +938,8 @@ local function fmtAttr(it, compact)
         for k in pairs(it.attrs) do table.insert(keys, k) end
         table.sort(keys)
         local ks = table.concat(keys, ", ")
-        if #ks > 55 then ks = ks:sub(1, 52) .. "..." end
-        return "[" .. it.class .. "] " .. it.name .. "  |  " .. ks
+        if #ks > 50 then ks = ks:sub(1, 47) .. "..." end
+        return "[" .. it.class .. "] " .. it.name .. " | " .. ks
     end
     local lines = { "PATH: " .. it.path, "LUA: " .. it.lua, "CLASS: " .. it.class }
     for k, v in pairs(it.attrs) do
@@ -1107,7 +951,7 @@ end
 local function fmtValue(it, compact)
     if compact then
         local v = it.value or ""
-        if #v > 40 then v = v:sub(1, 37) .. "..." end
+        if #v > 35 then v = v:sub(1, 32) .. "..." end
         return "[" .. it.class .. "] " .. it.name .. " = " .. v
     end
     return "PATH: " .. it.path .. "\nLUA: " .. it.lua
@@ -1116,14 +960,14 @@ end
 
 local function fmtTool(it, compact)
     if compact then
-        return "Tool  " .. it.name .. "  |  " .. it.origin .. "  |  " .. it.path
+        return "Tool | " .. it.name .. " | " .. it.origin .. " | " .. it.path
     end
     return "PATH: " .. it.path .. "\nLUA: " .. it.lua .. "\nORIGIN: " .. it.origin
 end
 
 local function fmtScript(it, compact)
     if compact then
-        return "[" .. it.class .. "]  " .. it.name .. "  |  " .. it.origin
+        return "[" .. it.class .. "] " .. it.name .. " | " .. it.origin
             .. (it.disabled and " [Disabled]" or "")
     end
     return "PATH: " .. it.path .. "\nLUA: " .. it.lua
@@ -1132,14 +976,14 @@ end
 
 local function fmtCD(it, compact)
     if compact then
-        return "CD  " .. it.name .. "  |  " .. it.parent .. "  |  d=" .. tostring(it.maxDist)
+        return "CD | " .. it.name .. " | " .. it.parent .. " | d=" .. tostring(it.maxDist)
     end
     return "PATH: " .. it.path .. "\nLUA: " .. it.lua .. "\nDIST: " .. tostring(it.maxDist)
 end
 
 local function fmtPP(it, compact)
     if compact then
-        return "PP  " .. it.name .. "  |  " .. tostring(it.actionText)
+        return "PP | " .. it.name .. " | " .. tostring(it.actionText)
             .. " / " .. tostring(it.objectText)
     end
     return "PATH: " .. it.path .. "\nLUA: " .. it.lua
@@ -1151,8 +995,8 @@ end
 
 local function fmtStruct(it, compact)
     if compact then
-        return "[" .. it.origin .. " " .. it.class .. "]  " .. it.name
-            .. "  |  c=" .. it.children .. " d=" .. it.descendants
+        return "[" .. it.origin .. " " .. it.class .. "] " .. it.name
+            .. " | c=" .. it.children .. " d=" .. it.descendants
     end
     return "NAME: " .. it.name .. "\nPATH: " .. it.path .. "\nLUA: " .. it.lua
         .. "\nCLASS: " .. it.class .. "\nCHILDREN: " .. it.children
@@ -1162,8 +1006,8 @@ end
 local function fmtPlayer(it, compact)
     if compact then
         local tag = it.isLocal and " [YOU]" or ""
-        return it.name .. tag .. "  |  HP " .. math.floor(it.health) .. "/"
-            .. math.floor(it.maxHealth) .. "  |  Team " .. tostring(it.team)
+        return it.name .. tag .. " | HP " .. math.floor(it.health) .. "/"
+            .. math.floor(it.maxHealth) .. " | Team " .. tostring(it.team)
     end
     local lines = {
         "NAME: " .. it.name,
@@ -1193,7 +1037,7 @@ end
 
 local function fmtVuln(it, compact)
     if compact then
-        return "[" .. it.sev:upper() .. "]  " .. it.title .. "  -  " .. it.detail
+        return "[" .. it.sev:upper() .. "] " .. it.title .. " - " .. it.detail
     end
     return "[" .. it.sev:upper() .. "] " .. it.title
         .. "\nDETAIL: " .. it.detail
@@ -1204,16 +1048,15 @@ end
 local function fmtSpy(it, compact)
     if compact then
         local a = it.argsText or ""
-        if #a > 45 then a = a:sub(1, 42) .. "..." end
-        return "[" .. it.time .. "] " .. it.method .. "  " .. it.name .. "(" .. a .. ")"
+        if #a > 35 then a = a:sub(1, 32) .. "..." end
+        return "[" .. it.time .. "] " .. it.method .. " " .. it.name .. "(" .. a .. ")"
     end
     return "TIME: " .. it.time .. "\nMETHOD: " .. it.method
         .. "\nREMOTE: " .. it.name .. "\nPATH: " .. it.path
         .. "\nLUA: " .. it.lua .. "\nARGS: " .. it.argsText
 end
 
-local overviewUpdater = nil
-local spyRefresh = nil
+local overviewRefresh = nil
 
 task.spawn(function()
     local ok, prod = pcall(function() return Marketplace:GetProductInfo(game.PlaceId) end)
@@ -1223,68 +1066,48 @@ end)
 if OverviewTab then
     local gb = OverviewTab:CreateGroupbox({ Name = "Scan Summary" })
 
-    local info = Instance.new("Frame")
-    info.Size = UDim2.new(1, -8, 0, 260)
-    info.LayoutOrder = -1
-    info.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
-    info.BorderSizePixel = 0
+    local statRows = {
+        {"PlaceID", function() return tostring(game.PlaceId) end},
+        {"JobID", function() return tostring(game.JobId) end},
+        {"Game", function() return productName or "?" end},
+        {"Player", function() return LP.Name .. " (" .. tostring(LP.UserId) .. ")" end},
+        {"ScanTime", function() return string.format("%.3f s", D.scanTime) end},
+        {"State", function() return D.scanning and ("Scanning " .. tostring(D.processed)) or "Idle" end},
+        {"Remotes", function() return tostring(#D.remotes) end},
+        {"Functions", function() return tostring(#D.functions) end},
+        {"Attributes", function() return tostring(#D.attributes) end},
+        {"Values", function() return tostring(#D.values) end},
+        {"Tools", function() return tostring(#D.tools) end},
+        {"Scripts", function() return tostring(#D.scripts) end},
+        {"ClickDetectors", function() return tostring(#D.clickDetectors) end},
+        {"ProximityPrompts", function() return tostring(#D.proximityPrompts) end},
+        {"Structure", function() return tostring(#D.workspaceTop) end},
+        {"Players", function() return tostring(#D.players) end},
+        {"Vulnerabilities", function() return tostring(#D.vulns) end},
+        {"SpyLog", function() return tostring(#spyLog) end},
+    }
 
-    local ic = Instance.new("UICorner")
-    ic.CornerRadius = UDim.new(0, 8)
-    ic.Parent = info
-
-    local is_ = Instance.new("UIStroke")
-    is_.Color = Color3.fromRGB(60, 80, 140)
-    is_.Thickness = 1
-    is_.Transparency = 0.5
-    is_.Parent = info
-
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -16, 1, -16)
-    lbl.Position = UDim2.new(0, 8, 0, 8)
-    lbl.BackgroundTransparency = 1
-    lbl.TextColor3 = Color3.fromRGB(230, 230, 240)
-    lbl.Font = Enum.Font.Code
-    lbl.TextSize = 13
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.TextYAlignment = Enum.TextYAlignment.Top
-    lbl.Text = ""
-    lbl.Parent = info
-
-    overviewUpdater = function()
-        local lines = {
-            "Place ID: " .. tostring(game.PlaceId),
-            "Job ID: " .. tostring(game.JobId),
-            "Game: " .. (productName or "?"),
-            "LocalPlayer: " .. LP.Name .. " (" .. tostring(LP.UserId) .. ")",
-            "Scan Time: " .. string.format("%.3f s", D.scanTime),
-            "State: " .. (D.scanning and ("Scanning (" .. tostring(D.processed) .. ")") or "Idle"),
-            "",
-            "Remotes: " .. #D.remotes,
-            "Functions: " .. #D.functions,
-            "Attributes: " .. #D.attributes,
-            "Values: " .. #D.values,
-            "Tools: " .. #D.tools,
-            "Scripts: " .. #D.scripts,
-            "ClickDetectors: " .. #D.clickDetectors,
-            "ProximityPrompts: " .. #D.proximityPrompts,
-            "Structure: " .. #D.workspaceTop,
-            "Players: " .. #D.players,
-            "Vulnerabilities: " .. #D.vulns,
-            "Spy Log: " .. #spyLog,
-        }
-        lbl.Text = table.concat(lines, "\n")
+    local statBtns = {}
+    for _, row in ipairs(statRows) do
+        local lbl, getter = row[1], row[2]
+        local btn = gb:CreateButton({
+            Name = lbl .. ": -",
+            Desc = "Tap to copy",
+            Callback = function()
+                local v = getter()
+                copyText(v)
+                notify({ Title = "Copied", Content = lbl .. ": " .. v, Type = "success", Duration = 3 })
+            end,
+        })
+        table.insert(statBtns, { btn = btn, name = lbl, getter = getter })
     end
 
-    overviewUpdater()
-    task.wait(0.05)
-
-    local cont = extractContainer(gb)
-    if cont then
-        info.Parent = cont
-    else
-        print("[APEX SCANNER] Warning: overview container not found")
+    overviewRefresh = function()
+        for _, st in ipairs(statBtns) do
+            setBtnTitle(st.btn, st.name .. ": " .. st.getter())
+        end
     end
+    overviewRefresh()
 
     gb:CreateToggle({
         Name = "Scan Attributes on Parts",
@@ -1298,8 +1121,8 @@ if OverviewTab then
     })
 
     gb:CreateToggle({
-        Name = "Auto Rescan on Player Join/Leave",
-        Desc = "Throttled to 15 seconds - can cause lag on full servers",
+        Name = "Auto Rescan on Join/Leave",
+        Desc = "Throttled 15s",
         Flag = "autoRescan",
         CurrentValue = S.autoRescan,
         Callback = function(v)
@@ -1322,8 +1145,21 @@ if OverviewTab then
     })
 
     gb:CreateButton({
+        Name = "Copy Summary",
+        Desc = "Copy summary text",
+        Callback = function()
+            local lines = {}
+            for _, st in ipairs(statBtns) do
+                table.insert(lines, st.name .. ": " .. st.getter())
+            end
+            copyText(table.concat(lines, "\n"))
+            notify({ Title = "Copied", Content = "Summary copied", Type = "success" })
+        end,
+    })
+
+    gb:CreateButton({
         Name = "Export JSON",
-        Desc = "Write full report to file",
+        Desc = "Save full report to file",
         Callback = function()
             local out = {
                 placeId = game.PlaceId,
@@ -1367,15 +1203,6 @@ if OverviewTab then
     })
 
     gb:CreateButton({
-        Name = "Copy Summary",
-        Desc = "Copy overview text",
-        Callback = function()
-            copyText(lbl.Text)
-            notify({ Title = "Copied", Content = "Summary copied", Type = "success" })
-        end,
-    })
-
-    gb:CreateButton({
         Name = "Print to Output",
         Desc = "Log everything to F9",
         Callback = function()
@@ -1412,19 +1239,10 @@ if OverviewTab then
 
     gb:CreateButton({
         Name = "Reset Settings",
-        Desc = "Clear scanner config keys",
+        Desc = "Clear scanner config",
         Callback = function()
             resetConfig()
             notify({ Title = "Settings", Content = "Cleared", Type = "warning" })
-        end,
-    })
-
-    gb:CreateButton({
-        Name = "Restart (Save + Unload)",
-        Desc = "Save then unload scanner",
-        Callback = function()
-            pcall(saveConfig)
-            if _G.ApexScanner_Cleanup then pcall(_G.ApexScanner_Cleanup) end
         end,
     })
 
@@ -1438,59 +1256,59 @@ if OverviewTab then
 end
 
 if RemotesTab then
-    local gb = RemotesTab:CreateGroupbox({ Name = "RemoteEvents and BindableEvents" })
-    makeList(gb, function() return D.remotes end, fmtRemote, "Filter by name, parent, class, or path", 340, 60)
+    local gb = RemotesTab:CreateGroupbox({ Name = "Remote Events and Bindable Events" })
+    makeList(gb, function() return D.remotes end, fmtRemote, "Filter remotes")
 end
 
 if FuncsTab then
-    local gb = FuncsTab:CreateGroupbox({ Name = "RemoteFunctions and BindableFunctions" })
-    makeList(gb, function() return D.functions end, fmtRemote, "Filter by name, parent, class, or path", 340, 60)
+    local gb = FuncsTab:CreateGroupbox({ Name = "Remote Functions and Bindable Functions" })
+    makeList(gb, function() return D.functions end, fmtRemote, "Filter functions")
 end
 
 if AttrTab then
     local gb = AttrTab:CreateGroupbox({ Name = "Attributes" })
-    makeList(gb, function() return D.attributes end, fmtAttr, "Filter by key, name, class, or path", 340, 60)
+    makeList(gb, function() return D.attributes end, fmtAttr, "Filter attributes")
 end
 
 if DataTab then
     local gbV = DataTab:CreateGroupbox({ Name = "Values" })
-    makeList(gbV, function() return D.values end, fmtValue, "Filter values by key or value", 240, 60)
+    makeList(gbV, function() return D.values end, fmtValue, "Filter values")
     local gbT = DataTab:CreateGroupbox({ Name = "Tools" })
-    makeList(gbT, function() return D.tools end, fmtTool, "Filter tools by name or path", 240, 60)
+    makeList(gbT, function() return D.tools end, fmtTool, "Filter tools")
 end
 
 if ScriptsTab then
     local gb = ScriptsTab:CreateGroupbox({ Name = "Scripts" })
-    makeList(gb, function() return D.scripts end, fmtScript, "Filter scripts by name, class, or origin", 340, 60)
+    makeList(gb, function() return D.scripts end, fmtScript, "Filter scripts")
 end
 
 if ClickTab then
     local gbCD = ClickTab:CreateGroupbox({ Name = "ClickDetectors" })
-    makeList(gbCD, function() return D.clickDetectors end, fmtCD, "Filter ClickDetector", 220, 60)
+    makeList(gbCD, function() return D.clickDetectors end, fmtCD, "Filter ClickDetectors")
     local gbPP = ClickTab:CreateGroupbox({ Name = "ProximityPrompts" })
-    makeList(gbPP, function() return D.proximityPrompts end, fmtPP, "Filter ProximityPrompt", 220, 60)
+    makeList(gbPP, function() return D.proximityPrompts end, fmtPP, "Filter ProximityPrompts")
 end
 
 if StructTab then
     local gb = StructTab:CreateGroupbox({ Name = "Workspace and ReplicatedStorage Top-Level" })
-    makeList(gb, function() return D.workspaceTop end, fmtStruct, "Filter by name, origin, or class", 340, 60)
+    makeList(gb, function() return D.workspaceTop end, fmtStruct, "Filter structure")
 end
 
 if PlayersTab then
     local gb = PlayersTab:CreateGroupbox({ Name = "Players" })
-    makeList(gb, function() return D.players end, fmtPlayer, "Filter players by name or team", 340, 60)
+    makeList(gb, function() return D.players end, fmtPlayer, "Filter players")
 end
 
 if VulnTab then
     local gb = VulnTab:CreateGroupbox({ Name = "Heuristic Findings" })
-    makeList(gb, function() return D.vulns end, fmtVuln, "Filter by severity, keyword, or detail", 340, 60)
+    makeList(gb, function() return D.vulns end, fmtVuln, "Filter findings")
 end
 
 if LabTab then
     local SpyBox = LabTab:CreateGroupbox({ Name = "Remote Spy" })
     SpyBox:CreateToggle({
         Name = "Enable Remote Spy",
-        Desc = "Hook FireServer and InvokeServer calls",
+        Desc = "Hook FireServer and InvokeServer",
         Flag = "spyEnabled",
         CurrentValue = S.spyOnStart,
         Callback = function(v)
@@ -1527,7 +1345,7 @@ if LabTab then
             notify({ Title = "Spy", Content = #lines .. " entries copied", Type = "success" })
         end,
     })
-    spyRefresh = makeList(SpyBox, function() return spyLog end, fmtSpy, "Filter captured calls", 200, 60)
+    spyRefreshFn = makeList(SpyBox, function() return spyLog end, fmtSpy, "Filter captured calls")
 
     local TesterBox = LabTab:CreateGroupbox({ Name = "Remote Tester" })
     TesterBox:CreateInput({
@@ -1549,54 +1367,44 @@ if LabTab then
         end,
     })
 
-    local resultLbl = Instance.new("TextLabel")
-    resultLbl.Size = UDim2.new(1, -8, 0, 50)
-    resultLbl.LayoutOrder = -1
-    resultLbl.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
-    resultLbl.BorderSizePixel = 0
-    resultLbl.TextColor3 = Color3.fromRGB(200, 220, 255)
-    resultLbl.Font = Enum.Font.Code
-    resultLbl.TextSize = 11
-    resultLbl.TextWrapped = true
-    resultLbl.TextXAlignment = Enum.TextXAlignment.Left
-    resultLbl.Text = "Result: -"
+    local resultBtn = TesterBox:CreateButton({
+        Name = "Last Result: -",
+        Desc = "Tap to copy result",
+        Callback = function()
+            copyText(testerResult)
+            notify({ Title = "Copied", Content = testerResult ~= "" and testerResult or "(empty)", Type = "success" })
+        end,
+    })
 
-    local rlc = Instance.new("UICorner")
-    rlc.CornerRadius = UDim.new(0, 6)
-    rlc.Parent = resultLbl
-
-    task.wait(0.05)
-    local tcont = extractContainer(TesterBox)
-    if tcont then
-        resultLbl.Parent = tcont
-    else
-        print("[APEX SCANNER] Warning: tester result container not found")
+    local function setResult(txt)
+        testerResult = tostring(txt)
+        setBtnTitle(resultBtn, "Last Result: " .. testerResult)
     end
 
     local function runTester(mode)
         local path = S.testerPath or ""
         if path == "" then
+            setResult("Enter Remote Path")
             notify({ Title = "Tester", Content = "Enter Remote Path", Type = "warning" })
             return
         end
         local obj = resolvePath(path)
         if not obj then
+            setResult("Path not found")
             notify({ Title = "Tester", Content = "Path not found", Type = "error" })
             return
         end
         local args, err = parseArgs(S.testerArgs or "")
         if not args then
-            testerResult = "ARGS ERROR: " .. tostring(err)
-            resultLbl.Text = testerResult
+            setResult("ARGS ERROR: " .. tostring(err))
             notify({ Title = "Tester", Content = "Args error", Type = "error" })
             return
         end
-
         if mode == "fire" then
             local ok, res = pcall(function()
                 if obj:IsA("RemoteEvent") or obj:IsA("UnreliableRemoteEvent") then
                     obj:FireServer(unpack(args))
-                    return "Fired " .. obj.Name .. " with " .. #args .. " args"
+                    return "Fired " .. obj.Name .. " (" .. #args .. " args)"
                 elseif obj:IsA("BindableEvent") then
                     obj:Fire(unpack(args))
                     return "Fired bindable " .. obj.Name
@@ -1604,7 +1412,7 @@ if LabTab then
                     error("Not a fireable event: " .. obj.ClassName)
                 end
             end)
-            testerResult = ok and tostring(res) or ("ERROR: " .. tostring(res))
+            setResult(ok and tostring(res) or ("ERROR: " .. tostring(res)))
         else
             local ok, res = pcall(function()
                 if obj:IsA("RemoteFunction") then
@@ -1617,10 +1425,8 @@ if LabTab then
                     error("Not an invokable function: " .. obj.ClassName)
                 end
             end)
-            testerResult = ok and tostring(res) or ("ERROR: " .. tostring(res))
+            setResult(ok and tostring(res) or ("ERROR: " .. tostring(res)))
         end
-
-        resultLbl.Text = "Result: " .. testerResult
         notify({ Title = "Tester", Content = testerResult, Type = "info", Duration = 8 })
     end
 
@@ -1649,18 +1455,17 @@ if LabTab then
 end
 
 table.insert(scanDoneCallbacks, function()
-    if overviewUpdater then pcall(overviewUpdater) end
+    if overviewRefresh then pcall(overviewRefresh) end
     task.spawn(function()
         for _, r in ipairs(listRefreshers) do
             pcall(r)
-            task.wait(0.05)
+            task.wait(0.15)
         end
     end)
     notify({
         Title = "APEX SCANNER",
-        Content = "Scan complete in " .. string.format("%.3f", D.scanTime)
-            .. "s  |  " .. #D.remotes .. " RE  |  " .. #D.functions
-            .. " RF  |  " .. #D.vulns .. " vulns",
+        Content = "Scan complete: " .. #D.remotes .. " RE, " .. #D.functions
+            .. " RF, " .. #D.vulns .. " vulns (in " .. string.format("%.2f", D.scanTime) .. "s)",
         Type = "success",
         Duration = 8,
     })
@@ -1669,10 +1474,10 @@ end)
 setLoop("uiLoop", true, RunService.Heartbeat, function()
     if os.clock() - (S._lastUi or 0) < 0.7 then return end
     S._lastUi = os.clock()
-    if overviewUpdater then pcall(overviewUpdater) end
-    if spyDirty and spyRefresh then
+    if overviewRefresh then pcall(overviewRefresh) end
+    if spyDirty and spyRefreshFn then
         spyDirty = false
-        pcall(spyRefresh)
+        pcall(spyRefreshFn)
     end
 end)
 

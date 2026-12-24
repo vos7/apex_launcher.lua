@@ -108,35 +108,33 @@ local function loadAirflow()
     local url = "https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau"
     local src = nil
 
-    if type(request) == "function" then
-        local ok, r = pcall(request, { Url = url, Method = "GET", Timeout = 10 })
-        if ok and type(r) == "table" and r.StatusCode == 200 and type(r.Body) == "string" then
+    local ok, s = pcall(game.HttpGet, game, url)
+    if ok and type(s) == "string" then
+        src = s
+        print("[APEX SCANNER] Fetched via HttpGet()")
+    end
+
+    if not src and type(request) == "function" then
+        local ok2, r = pcall(request, { Url = url, Method = "GET", Timeout = 10 })
+        if ok2 and type(r) == "table" and r.StatusCode == 200 and type(r.Body) == "string" then
             src = r.Body
             print("[APEX SCANNER] Fetched via request()")
         end
     end
 
     if not src and type(http_request) == "function" then
-        local ok, r = pcall(http_request, { Url = url, Method = "GET" })
-        if ok and type(r) == "table" and r.StatusCode == 200 and type(r.Body) == "string" then
+        local ok2, r = pcall(http_request, { Url = url, Method = "GET" })
+        if ok2 and type(r) == "table" and r.StatusCode == 200 and type(r.Body) == "string" then
             src = r.Body
             print("[APEX SCANNER] Fetched via http_request()")
         end
     end
 
     if not src and type(syn) == "table" and type(syn.request) == "function" then
-        local ok, r = pcall(syn.request, { Url = url, Method = "GET" })
-        if ok and type(r) == "table" and r.StatusCode == 200 and type(r.Body) == "string" then
+        local ok2, r = pcall(syn.request, { Url = url, Method = "GET" })
+        if ok2 and type(r) == "table" and r.StatusCode == 200 and type(r.Body) == "string" then
             src = r.Body
             print("[APEX SCANNER] Fetched via syn.request()")
-        end
-    end
-
-    if not src then
-        local ok, s = pcall(game.HttpGet, game, url)
-        if ok and type(s) == "string" then
-            src = s
-            print("[APEX SCANNER] Fetched via HttpGet()")
         end
     end
 
@@ -776,9 +774,10 @@ local okWin, errWin = pcall(function()
     Window = Airflow:CreateWindow({
         Name = "APEX SCANNER",
         LoadingSubtitle = LP.Name .. " - " .. tostring(game.PlaceId),
-        ToggleKey = Enum.KeyCode.RightShift,
-        Icon = "eye",
+        ToggleUIKeybind = Enum.KeyCode.RightShift,
+        Keybind = Enum.KeyCode.RightShift,
         Size = UDim2.fromOffset(900, 640),
+        loading = false,
     })
 end)
 
@@ -786,7 +785,7 @@ if not okWin or not Window then
     print("[APEX SCANNER] CreateWindow full params failed: " .. tostring(errWin))
     print("[APEX SCANNER] Trying minimal CreateWindow...")
     local ok2, w = pcall(function()
-        return Airflow:CreateWindow({ Name = "APEX SCANNER" })
+        return Airflow:CreateWindow({ Name = "APEX SCANNER", loading = false })
     end)
     if ok2 and w then
         Window = w

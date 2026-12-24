@@ -42,6 +42,8 @@ do
     if ok and res then Octree = res end
 end
 
+local CONFIG_FILE = "apex_mm2_config.json"
+
 local S = {
     aim = false, aimPart = "Head", aimFov = 200, aimWall = true, aimPred = true,
     aimPredMode = "Ping", aimPredValue = 5,
@@ -73,11 +75,10 @@ local S = {
     conns = {}, loops = {},
     hookInstalled = false, namecallInstalled = false,
     lastShot = 0, lastThrow = 0, lastSwing = 0,
-    log = {}, roles = {}, myRole = "?", murderer = nil,
+    log = {}, roles = {}, myRole = "?",
     octree = Octree and Octree.new() or nil,
     coinContainer = nil, touchedCoins = {}, posConns = {},
     farmThread = nil, mapCache = nil, mapSearchT = 0,
-    route = nil, routeRecording = false, recSamples = {}, recT = 0,
     lastDodge = 0,
 }
 
@@ -109,6 +110,48 @@ local function getPing()
     local ok, v = pcall(function() return Stats.Network.ServerStatsItem["Data Ping"]:GetValue() end)
     if ok and type(v) == "number" and v == v then return math.clamp(v / 1000, 0, 1) end
     return 0.08
+end
+
+local function screenDistFromCenter(worldPos)
+    local cam = workspace.CurrentCamera
+    if not cam then return math.huge end
+    local ok, sp, onScreen = pcall(function() return cam:WorldToViewportPoint(worldPos) end)
+    if not ok or not onScreen then return math.huge end
+    local vp = cam.ViewportSize
+    local dx, dy = sp.X - vp.X / 2, sp.Y - vp.Y / 2
+    return math.sqrt(dx * dx + dy * dy)
+end
+
+local function saveConfig()
+    if type(writefile) ~= "function" then return false end
+    local keys = {
+        "aim","aimPart","aimFov","aimWall","aimPred","aimPredMode","aimPredValue",
+        "aimFovCircle","fovStyle","fovFill","fovFillStrength","fovTransparency",
+        "fovAnimated","autoShoot","knifeAim","knifeAuto","knifeRange","knifeMax",
+        "knifePred","aura","auraR","autoKill","killAll","esp","espName","arrow",
+        "roleColor","box","boxType","farmMode","farmRadius","farmSpeed","farmReturn",
+        "coinMagnet","coinMagnetRange","hitbox","hitboxSize","hitboxTrans","autoDodge",
+        "dodgeRange","dodgePower","antiGrief","autoWin","fly","flySpd","bhop",
+        "bhopPower","spinMode","aaOn","aaPower","aaDir","antiFling","antiCoin",
+        "god","infJump","speed","jump",
+    }
+    local data = {}
+    for _, k in ipairs(keys) do data[k] = S[k] end
+    return pcall(function()
+        writefile(CONFIG_FILE, HttpService:JSONEncode(data))
+    end)
+end
+
+local function loadConfig()
+    if type(isfile) ~= "function" or type(readfile) ~= "function" then return end
+    if not isfile(CONFIG_FILE) then return end
+    local content = readfile(CONFIG_FILE)
+    if type(content) ~= "string" then return end
+    local ok, data = pcall(function() return HttpService:JSONDecode(content) end)
+    if not ok or type(data) ~= "table" then return end
+    for k, v in pairs(data) do
+        if S[k] ~= nil and type(v) == type(S[k]) then S[k] = v end
+    end
 end
 
 local function getMap()
@@ -183,6 +226,48 @@ local function getRole(p)
     return "Innocent"
 end
 
+local function parseRolePayload(payload)
+    if not payload then return nil end
+    if type(payload) == "string" then
+        local l = payload:lower()
+        if l:find("murder") or l:find("killer") then return "Murderer" end
+        if l:find("sheriff") or l:find("cop") then return "Sheriff" end
+        if l:find("hero") then return "Hero" end
+        if l:find("innocent") then return "Innocent" end
+        return nil
+    elseif type(payload) == "number" then
+        if payload == 1 then return "Murderer" end
+        if payload == 2 then return "Sheriff" end
+        if payload == 3 then return "Innocent" end
+        if payload == 4 then return "Hero" end
+    elseif type(payload) == "table" then
+        local r = payload.role or payload.Role or payload[1] or payload.type or payload.Name
+        if r then return parseRolePayload(r) end
+    end
+    return nil
+end
+
+local function setupRoleListener()
+    local remotes = RS:FindFirstChild("Remotes")
+    if not remotes then return end
+    local gameplay = remotes:FindFirstChild("Gameplay")
+    if not gameplay then return end
+    local function onRole(payload)
+        local role = parseRolePayload(payload)
+        if role then S.myRole = role end
+    end
+    for _, name in ipairs({ "RoleSelect", "ShowRoleSelect", "ShowRoleSelectNew" }) do
+        local rem = gameplay:FindFirstChild(name)
+        if rem and rem:IsA("RemoteEvent") then
+            addConn(rem.OnClientEvent:Connect(function(...)
+                local args = { ... }
+                onRole(args[1])
+                if args[2] then onRole(args[2]) end
+            end))
+        end
+    end
+end
+
 local function updateRoles()
     local newRoles = {}
     local newMurderer = nil
@@ -200,7 +285,9 @@ local function updateRoles()
     S.roles = newRoles
     if newMurderer then S.murderer = newMurderer end
     if isInGame(LP) then
-        S.myRole = getRole(LP)
+        if S.myRole == "?" or S.myRole == "Lobby" then
+            S.myRole = getRole(LP)
+        end
     else
         S.myRole = "Lobby"
     end
@@ -282,17 +369,8 @@ local function resolveAim()
     local m = getMurderer()
     if not m or not m.Character then return nil end
     local part = aimPart(m) if not part then return nil end
-    if S.aimWall then
-        local params = RaycastParams.new()
-        params.FilterType = Enum.RaycastFilterType.Exclude
-        params.FilterDescendantsInstances = { c, m.Character }
-        local head = c:FindFirstChild("Head")
-        if head then
-            local hit = workspace:Raycast(head.Position, part.Position - head.Position, params)
-            if hit and hit.Instance.Transparency < 0.9 then return nil end
-        end
-    end
-    local pos = part.Position
+
+    local targetPos = part.Position
     if S.aimPred then
         local root = m.Character:FindFirstChild("HumanoidRootPart")
         if root then
@@ -300,10 +378,26 @@ local function resolveAim()
             local factor
             if S.aimPredMode == "Speed" then factor = (vel.Magnitude / 100) * (S.aimPredValue / 10)
             else factor = (getPing() + 0.05) * (S.aimPredValue / 5) end
-            pos = pos + vel * factor
+            targetPos = targetPos + vel * factor
         end
     end
-    return pos
+
+    if S.aimFov and S.aimFov > 0 then
+        local sd = screenDistFromCenter(targetPos)
+        if sd > S.aimFov then return nil end
+    end
+
+    if S.aimWall then
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = { c, m.Character }
+        local head = c:FindFirstChild("Head")
+        if head then
+            local hit = workspace:Raycast(head.Position, targetPos - head.Position, params)
+            if hit and hit.Instance.Transparency < 0.9 then return nil end
+        end
+    end
+    return targetPos
 end
 
 local function installWeaponHook()
@@ -362,10 +456,86 @@ local function installAimHook()
     return installNamecall()
 end
 
+local function startFovRenderer()
+    stopFovRenderer()
+    local sg = Instance.new("ScreenGui")
+    sg.Name = "ApexFovCircle"
+    sg.IgnoreGuiInset = true
+    sg.ResetOnSpawn = false
+    sg.DisplayOrder = 100
+    pcall(function() sg.Parent = HOST end)
+
+    local frame = Instance.new("Frame")
+    frame.AnchorPoint = Vector2.new(0.5, 0.5)
+    frame.Position = UDim2.fromScale(0.5, 0.5)
+    local size = S.aimFov * 2
+    frame.Size = UDim2.fromOffset(size, size)
+    frame.BackgroundColor3 = S.fovColor
+    frame.BackgroundTransparency = S.fovFill and (1 - S.fovFillStrength / 100) or 1
+    frame.BorderSizePixel = 0
+    frame.Parent = sg
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(1, 0)
+    corner.Parent = frame
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = S.fovColor
+    stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    local thickness = 2
+    local transp = S.fovTransparency / 100
+    if S.fovStyle == "Glow" then
+        thickness = 4
+        transp = math.max(0, transp - 0.2)
+    elseif S.fovStyle == "Gradient" then
+        thickness = 2
+        local grad = Instance.new("UIGradient")
+        grad.Color = ColorSequence.new(S.fovColor, S.fovLockColor)
+        grad.Parent = stroke
+    elseif S.fovStyle == "Dashed" then
+        thickness = 2
+    else
+        thickness = 2
+    end
+    stroke.Thickness = thickness
+    stroke.Transparency = transp
+    stroke.Parent = frame
+
+    S.fovInstance = { sg = sg, frame = frame, corner = corner, stroke = stroke }
+end
+
+local function stopFovRenderer()
+    if S.fovInstance then
+        pcall(function() S.fovInstance.sg:Destroy() end)
+        S.fovInstance = nil
+    end
+    if S.fovConn then
+        pcall(function() S.fovConn:Disconnect() end)
+        S.fovConn = nil
+    end
+end
+
+local function updateFovRenderer()
+    if not S.fovInstance then return end
+    local size = S.aimFov * 2
+    S.fovInstance.frame.Size = UDim2.fromOffset(size, size)
+    S.fovInstance.frame.BackgroundTransparency = S.fovFill and (1 - S.fovFillStrength / 100) or 1
+    S.fovInstance.frame.BackgroundColor3 = S.fovColor
+    S.fovInstance.stroke.Color = S.fovColor
+    local thickness = 2
+    local transp = S.fovTransparency / 100
+    if S.fovStyle == "Glow" then
+        thickness = 4
+        transp = math.max(0, transp - 0.2)
+    end
+    S.fovInstance.stroke.Thickness = thickness
+    S.fovInstance.stroke.Transparency = transp
+end
+
 local function fireGun()
     local c = char() if not c then return false end
     local gun = c:FindFirstChild("Gun") if not gun then return false end
-    local shoot = gun:FindFirstChild("Shoot")
+    local shoot = gun:FindFirstChild("Shoot") or (gun:FindFirstChild("Events") and gun.Events:FindFirstChild("Shoot"))
     if not shoot or not shoot:IsA("RemoteEvent") then return false end
     local root = hrp() local head = c:FindFirstChild("Head") or root
     if not root or not head then return false end
@@ -446,7 +616,8 @@ end
 local function hitKnife(t)
     local k = equipKnife() if not k then return end
     local handle = k:FindFirstChild("Handle") or k:FindFirstChildWhichIsA("BasePart")
-    if not handle or not firetouchinterest then return end
+    if not handle then return end
+    if type(firetouchinterest) ~= "function" then return end
     local tc = t.Character if not tc then return end
     for _, n in ipairs({ "HumanoidRootPart", "UpperTorso", "LowerTorso", "Torso", "Head" }) do
         local part = tc:FindFirstChild(n)
@@ -810,71 +981,6 @@ local function antiGriefStep()
     end
 end
 
-local function autoWinStep()
-    if not S.autoWin then return end
-    if S.myRole == "Murderer" then
-        local target, d = closest(100)
-        if target and d < 15 then hitKnife(target) end
-    elseif S.myRole == "Sheriff" then
-        local m = getMurderer()
-        if m and m.Character then
-            local c = char()
-            if c and c:FindFirstChild("Gun") then fireGun() end
-        end
-    end
-end
-
-local function recordRouteStep()
-    if not S.routeRecording then return end
-    local r = hrp() if not r then return end
-    local pos = r.Position
-    local last = S.recSamples[#S.recSamples]
-    if not last or (pos - Vector3.new(last.x, last.y, last.z)).Magnitude > 2 then
-        table.insert(S.recSamples, { x = pos.X, y = pos.Y, z = pos.Z })
-    end
-end
-
-local function playRouteStep()
-    if not S.route or not S.route[1] then return end
-    local r = hrp() if not r then return end
-    local bestIdx, bestD = 1, math.huge
-    for i, sample in ipairs(S.route) do
-        local d = (Vector3.new(sample.x, sample.y, sample.z) - r.Position).Magnitude
-        if d < bestD then bestD = d bestIdx = i end
-    end
-    local nextIdx = bestIdx + 1
-    if nextIdx > #S.route then nextIdx = 1 end
-    local target = Vector3.new(S.route[nextIdx].x, S.route[nextIdx].y, S.route[nextIdx].z)
-    local c = char()
-    if c then pcall(function() c:PivotTo(CFrame.new(target)) end) end
-end
-
-local function loadRoute()
-    local map = getMap()
-    if not map then return end
-    local mapName = map.Name
-    if type(isfile) ~= "function" then return end
-    local f = "mm2_route_" .. mapName .. ".json"
-    if isfile(f) then
-        local ok, data = pcall(function() return HttpService:JSONDecode(readfile(f)) end)
-        if ok and type(data) == "table" and #data > 2 then
-            S.route = data
-            log("Route loaded: " .. mapName)
-        end
-    end
-end
-
-local function clearRoute()
-    local map = getMap()
-    if not map then return end
-    local f = "mm2_route_" .. map.Name .. ".json"
-    if type(isfile) == "function" and isfile(f) and type(delfile) == "function" then
-        pcall(function() delfile(f) end)
-    end
-    S.route = nil
-    log("Route cleared")
-end
-
 local function ensureStats()
     local h = hum()
     if not h then return end
@@ -1096,8 +1202,14 @@ local function boxOpen()
     local rem = RS:FindFirstChild("Remotes")
     local shop = rem and rem:FindFirstChild("Shop")
     local open = shop and shop:FindFirstChild("OpenCrate")
-    if not open then return end
-    pcall(function() open:InvokeServer(S.boxType, "MysteryBox", "SnowTokens2026") end)
+    if open and open:IsA("RemoteFunction") then
+        pcall(function() open:InvokeServer(S.boxType, "MysteryBox", "SnowTokens2026") end)
+    else
+        local buy = shop and shop:FindFirstChild("Buy")
+        if buy and buy:IsA("RemoteEvent") then
+            pcall(function() buy:FireServer(S.boxType, "MysteryBox") end)
+        end
+    end
 end
 
 local function bringGun()
@@ -1363,6 +1475,9 @@ local function toggleXray(on)
     end
 end
 
+loadConfig()
+setupRoleListener()
+
 local Window = Airflow:CreateWindow({
     Name = "APEX MM2",
     LoadingSubtitle = LP.Name,
@@ -1389,8 +1504,8 @@ local AATab = safeTab("Anti-Aim", "shield")
 local MiscTab = safeTab("Misc", "settings")
 
 if AutoTab then
-    local PlayBox = AutoTab:CreateGroupbox({ Name = "Auto Play (Bot)", Side = "Left" })
-    local InfoBox = AutoTab:CreateGroupbox({ Name = "Status", Side = "Right" })
+    local PlayBox = AutoTab:CreateGroupbox({ Name = "Auto Play (Bot)" })
+    local InfoBox = AutoTab:CreateGroupbox({ Name = "Status" })
 
     PlayBox:CreateToggle({
         Name = "Auto Play (Full Bot)",
@@ -1407,25 +1522,21 @@ if AutoTab then
         Text = "Status",
         UpdateRate = 0.5,
         Update = function()
-            if ap.active then
-                return "Playing: " .. ap.status
-            end
+            if ap.active then return "Playing: " .. ap.status end
             return "Auto Play: OFF"
         end,
     })
     InfoBox:CreateLabel({
         Text = "Role",
         UpdateRate = 1,
-        Update = function()
-            return "Current role: " .. tostring(S.myRole)
-        end,
+        Update = function() return "Current role: " .. tostring(S.myRole) end,
     })
 end
 
 if SheriffTab then
-    local ABox = SheriffTab:CreateGroupbox({ Name = "Silent Aim", Side = "Left" })
-    local FovBox = SheriffTab:CreateGroupbox({ Name = "FOV Circle", Side = "Right" })
-    local SBox = SheriffTab:CreateGroupbox({ Name = "Auto Shoot", Side = "Left" })
+    local ABox = SheriffTab:CreateGroupbox({ Name = "Silent Aim" })
+    local FovBox = SheriffTab:CreateGroupbox({ Name = "FOV Circle" })
+    local SBox = SheriffTab:CreateGroupbox({ Name = "Auto Shoot" })
 
     ABox:CreateToggle({
         Name = "Silent Aim", Flag = "sa", CurrentValue = S.aim,
@@ -1434,12 +1545,34 @@ if SheriffTab then
             if v and not installAimHook() then log("Silent Aim: no hooks available") end
         end,
     })
-    ABox:CreateDropdown({ Name = "Aim Part", Options = { "Head", "Torso", "HumanoidRootPart" }, Default = "Head", Callback = function(v) S.aimPart = v end })
-    ABox:CreateSlider({ Name = "FOV (Aim Radius)", Min = 50, Max = 800, Default = S.aimFov, Callback = function(v) S.aimFov = v end })
+    ABox:CreateDropdown({
+        Name = "Aim Part",
+        Options = { "Head", "Torso", "HumanoidRootPart" },
+        CurrentOption = S.aimPart,
+        Flag = "aimPart",
+        Callback = function(v) S.aimPart = v end,
+    })
+    ABox:CreateSlider({
+        Name = "FOV (Aim Radius)",
+        Range = { 50, 800 }, Increment = 10, Suffix = " px",
+        CurrentValue = S.aimFov, Flag = "aimFov",
+        Callback = function(v) S.aimFov = v updateFovRenderer() end,
+    })
     ABox:CreateToggle({ Name = "Wall Check", Flag = "wc", CurrentValue = S.aimWall, Callback = function(v) S.aimWall = v end })
     ABox:CreateToggle({ Name = "Prediction", Flag = "pr", CurrentValue = S.aimPred, Callback = function(v) S.aimPred = v end })
-    ABox:CreateDropdown({ Name = "Pred Mode", Options = { "Ping", "Speed" }, Default = "Ping", Callback = function(v) S.aimPredMode = v end })
-    ABox:CreateSlider({ Name = "Pred Value", Min = 1, Max = 10, Default = S.aimPredValue, Callback = function(v) S.aimPredValue = v end })
+    ABox:CreateDropdown({
+        Name = "Pred Mode",
+        Options = { "Ping", "Speed" },
+        CurrentOption = S.aimPredMode,
+        Flag = "aimPredMode",
+        Callback = function(v) S.aimPredMode = v end,
+    })
+    ABox:CreateSlider({
+        Name = "Pred Value",
+        Range = { 1, 10 }, Increment = 1,
+        CurrentValue = S.aimPredValue, Flag = "aimPredValue",
+        Callback = function(v) S.aimPredValue = v end,
+    })
 
     FovBox:CreateToggle({
         Name = "Show FOV Circle", Flag = "fc", CurrentValue = S.aimFovCircle,
@@ -1448,10 +1581,32 @@ if SheriffTab then
             if v then startFovRenderer() else stopFovRenderer() end
         end,
     })
-    FovBox:CreateDropdown({ Name = "Style", Options = { "Glow", "Gradient", "Classic", "Dashed" }, Default = "Glow", Callback = function(v) S.fovStyle = v end })
-    FovBox:CreateSlider({ Name = "Transparency", Min = 0, Max = 100, Default = S.fovTransparency, Callback = function(v) S.fovTransparency = v end })
-    FovBox:CreateToggle({ Name = "Fill", Flag = "ff", CurrentValue = S.fovFill, Callback = function(v) S.fovFill = v end })
-    FovBox:CreateSlider({ Name = "Fill Strength", Min = 0, Max = 100, Default = S.fovFillStrength, Callback = function(v) S.fovFillStrength = v end })
+    FovBox:CreateDropdown({
+        Name = "Style",
+        Options = { "Glow", "Gradient", "Classic", "Dashed" },
+        CurrentOption = S.fovStyle,
+        Flag = "fovStyle",
+        Callback = function(v)
+            S.fovStyle = v
+            if S.aimFovCircle then startFovRenderer() end
+        end,
+    })
+    FovBox:CreateSlider({
+        Name = "Transparency",
+        Range = { 0, 100 }, Increment = 5,
+        CurrentValue = S.fovTransparency, Flag = "fovTransparency",
+        Callback = function(v) S.fovTransparency = v updateFovRenderer() end,
+    })
+    FovBox:CreateToggle({
+        Name = "Fill", Flag = "ff", CurrentValue = S.fovFill,
+        Callback = function(v) S.fovFill = v updateFovRenderer() end,
+    })
+    FovBox:CreateSlider({
+        Name = "Fill Strength",
+        Range = { 0, 100 }, Increment = 5,
+        CurrentValue = S.fovFillStrength, Flag = "fovFillStrength",
+        Callback = function(v) S.fovFillStrength = v updateFovRenderer() end,
+    })
     FovBox:CreateToggle({ Name = "Animated", Flag = "fa", CurrentValue = S.fovAnimated, Callback = function(v) S.fovAnimated = v end })
 
     SBox:CreateToggle({
@@ -1483,8 +1638,8 @@ if SheriffTab then
 end
 
 if MurderTab then
-    local KBox = MurderTab:CreateGroupbox({ Name = "Kill", Side = "Left" })
-    local NBox = MurderTab:CreateGroupbox({ Name = "Knife", Side = "Right" })
+    local KBox = MurderTab:CreateGroupbox({ Name = "Kill" })
+    local NBox = MurderTab:CreateGroupbox({ Name = "Knife" })
 
     KBox:CreateToggle({
         Name = "Kill Aura", Flag = "ka", CurrentValue = S.aura,
@@ -1509,7 +1664,12 @@ if MurderTab then
             else setLoop("aura", false) end
         end,
     })
-    KBox:CreateSlider({ Name = "Aura Range", Min = 5, Max = 100, Default = S.auraR, Callback = function(v) S.auraR = v end })
+    KBox:CreateSlider({
+        Name = "Aura Range",
+        Range = { 5, 100 }, Increment = 1,
+        CurrentValue = S.auraR, Flag = "auraR",
+        Callback = function(v) S.auraR = v end,
+    })
     KBox:CreateToggle({
         Name = "Auto Kill", Flag = "ak", CurrentValue = S.autoKill,
         Callback = function(v)
@@ -1579,8 +1739,18 @@ if MurderTab then
             else setLoop("knifeAuto", false) end
         end,
     })
-    NBox:CreateSlider({ Name = "Auto Range", Min = 20, Max = 200, Default = S.knifeRange, Callback = function(v) S.knifeRange = v end })
-    NBox:CreateSlider({ Name = "Max Distance", Min = 30, Max = 400, Default = S.knifeMax, Callback = function(v) S.knifeMax = v end })
+    NBox:CreateSlider({
+        Name = "Auto Range",
+        Range = { 20, 200 }, Increment = 5,
+        CurrentValue = S.knifeRange, Flag = "knifeRange",
+        Callback = function(v) S.knifeRange = v end,
+    })
+    NBox:CreateSlider({
+        Name = "Max Distance",
+        Range = { 30, 400 }, Increment = 10,
+        CurrentValue = S.knifeMax, Flag = "knifeMax",
+        Callback = function(v) S.knifeMax = v end,
+    })
     NBox:CreateToggle({ Name = "Predict", Flag = "np", CurrentValue = S.knifePred, Callback = function(v) S.knifePred = v end })
     NBox:CreateButton({
         Name = "Throw Now",
@@ -1593,8 +1763,8 @@ if MurderTab then
 end
 
 if ESPTab then
-    local EBox = ESPTab:CreateGroupbox({ Name = "Player ESP", Side = "Left" })
-    local CBox = ESPTab:CreateGroupbox({ Name = "Extras", Side = "Right" })
+    local EBox = ESPTab:CreateGroupbox({ Name = "Player ESP" })
+    local CBox = ESPTab:CreateGroupbox({ Name = "Extras" })
     EBox:CreateToggle({ Name = "ESP Body", Flag = "eb", CurrentValue = S.esp, Callback = function(v) S.esp = v removeAllEsp() end })
     EBox:CreateToggle({ Name = "ESP Name", Flag = "en", CurrentValue = S.espName, Callback = function(v) S.espName = v removeAllEsp() end })
     EBox:CreateToggle({ Name = "Role Color", Flag = "rc", CurrentValue = S.roleColor, Callback = function(v) S.roleColor = v end })
@@ -1602,8 +1772,8 @@ if ESPTab then
 end
 
 if FarmTab then
-    local FBox = FarmTab:CreateGroupbox({ Name = "Coin Farm", Side = "Left" })
-    local BoxBox = FarmTab:CreateGroupbox({ Name = "Box Farm", Side = "Right" })
+    local FBox = FarmTab:CreateGroupbox({ Name = "Coin Farm" })
+    local BoxBox = FarmTab:CreateGroupbox({ Name = "Box Farm" })
     FBox:CreateToggle({
         Name = "Auto Coin Farm", Flag = "cf", CurrentValue = S.coin,
         Callback = function(v)
@@ -1611,9 +1781,25 @@ if FarmTab then
             if v then startFarm() else stopFarm() end
         end,
     })
-    FBox:CreateDropdown({ Name = "Mode", Options = { "Normal", "Uninterrupted", "Murderer Only" }, Default = "Normal", Callback = function(v) S.farmMode = v end })
-    FBox:CreateSlider({ Name = "Radius", Min = 50, Max = 500, Default = S.farmRadius, Callback = function(v) S.farmRadius = v end })
-    FBox:CreateSlider({ Name = "Walk Speed", Min = 16, Max = 60, Default = S.farmSpeed, Callback = function(v) S.farmSpeed = v end })
+    FBox:CreateDropdown({
+        Name = "Mode",
+        Options = { "Normal", "Uninterrupted", "Murderer Only" },
+        CurrentOption = S.farmMode,
+        Flag = "farmMode",
+        Callback = function(v) S.farmMode = v end,
+    })
+    FBox:CreateSlider({
+        Name = "Radius",
+        Range = { 50, 500 }, Increment = 10,
+        CurrentValue = S.farmRadius, Flag = "farmRadius",
+        Callback = function(v) S.farmRadius = v end,
+    })
+    FBox:CreateSlider({
+        Name = "Walk Speed",
+        Range = { 16, 60 }, Increment = 2,
+        CurrentValue = S.farmSpeed, Flag = "farmSpeed",
+        Callback = function(v) S.farmSpeed = v end,
+    })
     FBox:CreateToggle({ Name = "Return Point", Flag = "rp", CurrentValue = S.farmReturn, Callback = function(v) S.farmReturn = v end })
     FBox:CreateButton({ Name = "Instant Grab", Callback = instantGrab })
     FBox:CreateToggle({
@@ -1628,7 +1814,12 @@ if FarmTab then
             else setLoop("coinMagnet", false) end
         end,
     })
-    FBox:CreateSlider({ Name = "Magnet Range", Min = 20, Max = 200, Default = S.coinMagnetRange, Callback = function(v) S.coinMagnetRange = v end })
+    FBox:CreateSlider({
+        Name = "Magnet Range",
+        Range = { 20, 200 }, Increment = 10,
+        CurrentValue = S.coinMagnetRange, Flag = "coinMagnetRange",
+        Callback = function(v) S.coinMagnetRange = v end,
+    })
 
     BoxBox:CreateToggle({
         Name = "Auto Box Open", Flag = "bo", CurrentValue = S.box,
@@ -1644,24 +1835,39 @@ if FarmTab then
             else setLoop("box", false) end
         end,
     })
-    BoxBox:CreateDropdown({ Name = "Box Type", Options = { "Christmas2026Box", "Halloween2026Box", "DefaultBox" }, Default = "Christmas2026Box", Callback = function(v) S.boxType = v end })
+    BoxBox:CreateDropdown({
+        Name = "Box Type",
+        Options = { "Christmas2026Box", "Halloween2026Box", "DefaultBox" },
+        CurrentOption = S.boxType,
+        Flag = "boxType",
+        Callback = function(v) S.boxType = v end,
+    })
 end
 
 if MoveTab then
-    local MBox = MoveTab:CreateGroupbox({ Name = "Movement", Side = "Left" })
-    local StBox = MoveTab:CreateGroupbox({ Name = "Stealth", Side = "Right" })
+    local MBox = MoveTab:CreateGroupbox({ Name = "Movement" })
+    local StBox = MoveTab:CreateGroupbox({ Name = "Stealth" })
     MBox:CreateToggle({ Name = "Fly", Flag = "fl", CurrentValue = S.fly, Callback = function(v) toggleFly(v) end })
-    MBox:CreateSlider({ Name = "Fly Speed", Min = 50, Max = 300, Default = S.flySpd, Callback = function(v) S.flySpd = v end })
+    MBox:CreateSlider({
+        Name = "Fly Speed",
+        Range = { 50, 300 }, Increment = 10,
+        CurrentValue = S.flySpd, Flag = "flySpd",
+        Callback = function(v) S.flySpd = v end,
+    })
     MBox:CreateToggle({ Name = "Infinite Jump", Flag = "ij", CurrentValue = S.infJump, Callback = function(v) S.infJump = v end })
     MBox:CreateSlider({
-        Name = "Speed", Min = 16, Max = 200, Default = S.speed,
+        Name = "Speed",
+        Range = { 16, 200 }, Increment = 2,
+        CurrentValue = S.speed, Flag = "speed",
         Callback = function(v)
             S.speed = v
             local h = hum() if h then h.WalkSpeed = v end
         end,
     })
     MBox:CreateSlider({
-        Name = "Jump", Min = 50, Max = 500, Default = S.jump,
+        Name = "Jump",
+        Range = { 50, 500 }, Increment = 10,
+        CurrentValue = S.jump, Flag = "jump",
         Callback = function(v)
             S.jump = v
             local h = hum()
@@ -1669,12 +1875,20 @@ if MoveTab then
         end,
     })
     MBox:CreateToggle({ Name = "Bhop", Flag = "bh", CurrentValue = S.bhop, Callback = function(v) toggleBhop(v) end })
-    MBox:CreateSlider({ Name = "Bhop Power", Min = 1, Max = 10, Default = S.bhopPower, Callback = function(v) S.bhopPower = v end })
+    MBox:CreateSlider({
+        Name = "Bhop Power",
+        Range = { 1, 10 }, Increment = 1,
+        CurrentValue = S.bhopPower, Flag = "bhopPower",
+        Callback = function(v) S.bhopPower = v end,
+    })
     StBox:CreateToggle({ Name = "Noclip", Flag = "nc", CurrentValue = S.noclip, Callback = function(v) toggleNoclip(v) end })
     StBox:CreateToggle({ Name = "Invisibility", Flag = "iv", CurrentValue = S.invis, Callback = function(v) toggleInvis(v) end })
     StBox:CreateToggle({ Name = "Spin", Flag = "sp", CurrentValue = S.spin, Callback = function(v) toggleSpin(v) end })
     StBox:CreateDropdown({
-        Name = "Dance", Options = { "Helicopter", "Twirl", "Robot" }, Default = "Helicopter",
+        Name = "Dance",
+        Options = { "Helicopter", "Twirl", "Robot" },
+        CurrentOption = S.spinMode,
+        Flag = "spinMode",
         Callback = function(v)
             S.spinMode = v
             if S.spin then toggleSpin(false) toggleSpin(true) end
@@ -1683,7 +1897,7 @@ if MoveTab then
 end
 
 if AATab then
-    local AABox = AATab:CreateGroupbox({ Name = "Desync", Side = "Left" })
+    local AABox = AATab:CreateGroupbox({ Name = "Desync" })
     AABox:CreateToggle({
         Name = "Anti-Aim", Flag = "aa", CurrentValue = S.aaOn,
         Callback = function(v)
@@ -1702,22 +1916,43 @@ if AATab then
             end
         end,
     })
-    AABox:CreateDropdown({ Name = "Direction", Options = { "Random", "Spin", "Underground", "Sky" }, Default = "Random", Callback = function(v) S.aaDir = v end })
-    AABox:CreateSlider({ Name = "Strength", Min = 1, Max = 10, Default = S.aaPower, Callback = function(v) S.aaPower = v end })
+    AABox:CreateDropdown({
+        Name = "Direction",
+        Options = { "Random", "Spin", "Underground", "Sky" },
+        CurrentOption = S.aaDir,
+        Flag = "aaDir",
+        Callback = function(v) S.aaDir = v end,
+    })
+    AABox:CreateSlider({
+        Name = "Strength",
+        Range = { 1, 10 }, Increment = 1,
+        CurrentValue = S.aaPower, Flag = "aaPower",
+        Callback = function(v) S.aaPower = v end,
+    })
 end
 
 if MiscTab then
-    local PBox = MiscTab:CreateGroupbox({ Name = "Protection", Side = "Left" })
-    local LBox = MiscTab:CreateGroupbox({ Name = "Server", Side = "Right" })
-    local HBox = MiscTab:CreateGroupbox({ Name = "Hitbox", Side = "Right" })
-    local DBox = MiscTab:CreateGroupbox({ Name = "Defense", Side = "Left" })
+    local PBox = MiscTab:CreateGroupbox({ Name = "Protection" })
+    local LBox = MiscTab:CreateGroupbox({ Name = "Server" })
+    local HBox = MiscTab:CreateGroupbox({ Name = "Hitbox" })
+    local DBox = MiscTab:CreateGroupbox({ Name = "Defense" })
     PBox:CreateToggle({ Name = "Anti-Fling", Flag = "af", CurrentValue = S.antiFling, Callback = function(v) toggleAntiFling(v) end })
     PBox:CreateToggle({ Name = "Anti-Coin", Flag = "ac", CurrentValue = S.antiCoin, Callback = function(v) toggleAntiCoin(v) end })
     PBox:CreateToggle({ Name = "Godmode", Flag = "gm", CurrentValue = S.god, Callback = function(v) toggleGod(v) end })
     PBox:CreateToggle({ Name = "Xray", Flag = "xr", CurrentValue = S.xray, Callback = function(v) toggleXray(v) end })
     HBox:CreateToggle({ Name = "Hitbox Expander", Flag = "hb", CurrentValue = S.hitbox, Callback = function(v) S.hitbox = v end })
-    HBox:CreateSlider({ Name = "Size", Min = 2, Max = 20, Default = S.hitboxSize, Callback = function(v) S.hitboxSize = v end })
-    HBox:CreateSlider({ Name = "Transparency", Min = 0, Max = 1, Default = S.hitboxTrans, Callback = function(v) S.hitboxTrans = v end })
+    HBox:CreateSlider({
+        Name = "Size",
+        Range = { 2, 20 }, Increment = 1,
+        CurrentValue = S.hitboxSize, Flag = "hitboxSize",
+        Callback = function(v) S.hitboxSize = v end,
+    })
+    HBox:CreateSlider({
+        Name = "Transparency",
+        Range = { 0, 1 }, Increment = 0.05,
+        CurrentValue = S.hitboxTrans, Flag = "hitboxTrans",
+        Callback = function(v) S.hitboxTrans = v end,
+    })
     DBox:CreateToggle({
         Name = "Auto Dodge", Flag = "ad", CurrentValue = S.autoDodge,
         Callback = function(v)
@@ -1730,8 +1965,18 @@ if MiscTab then
             else setLoop("autoDodge", false) end
         end,
     })
-    DBox:CreateSlider({ Name = "Dodge Range", Min = 10, Max = 100, Default = S.dodgeRange, Callback = function(v) S.dodgeRange = v end })
-    DBox:CreateSlider({ Name = "Dodge Power", Min = 20, Max = 200, Default = S.dodgePower, Callback = function(v) S.dodgePower = v end })
+    DBox:CreateSlider({
+        Name = "Dodge Range",
+        Range = { 10, 100 }, Increment = 5,
+        CurrentValue = S.dodgeRange, Flag = "dodgeRange",
+        Callback = function(v) S.dodgeRange = v end,
+    })
+    DBox:CreateSlider({
+        Name = "Dodge Power",
+        Range = { 20, 200 }, Increment = 10,
+        CurrentValue = S.dodgePower, Flag = "dodgePower",
+        Callback = function(v) S.dodgePower = v end,
+    })
     DBox:CreateToggle({
         Name = "Anti-Grief", Flag = "ag", CurrentValue = S.antiGrief,
         Callback = function(v)
@@ -1745,6 +1990,19 @@ if MiscTab then
         end,
     })
     LBox:CreateButton({ Name = "Bring Gun", Callback = bringGun })
+    LBox:CreateButton({
+        Name = "Save Config",
+        Callback = function()
+            if saveConfig() then log("Config saved") end
+        end,
+    })
+    LBox:CreateButton({
+        Name = "Load Config",
+        Callback = function()
+            loadConfig()
+            log("Config loaded")
+        end,
+    })
     LBox:CreateButton({ Name = "Rejoin", Callback = function() pcall(function() TS:Teleport(game.PlaceId, LP) end) end })
     LBox:CreateButton({ Name = "Unload", Callback = function() if _G.ApexMM2_Cleanup then pcall(_G.ApexMM2_Cleanup) end end })
 end
@@ -1766,13 +2024,6 @@ setLoop("hitboxL", true, RunService.Heartbeat, function()
     if tick() - (S.hitboxT or 0) < 0.2 then return end
     S.hitboxT = tick()
     pcall(applyHitbox)
-end)
-
-setLoop("routeRec", true, RunService.Heartbeat, function()
-    if not S.routeRecording then return end
-    if tick() - S.recT < 0.3 then return end
-    S.recT = tick()
-    pcall(recordRouteStep)
 end)
 
 addConn(UIS.JumpRequest:Connect(function()
@@ -1827,8 +2078,8 @@ end)
 
 _G.ApexMM2_Cleanup = function()
     stopAutoPlay()
-    S.aim = false S.autoShoot = false S.aimFovCircle = false
     stopFovRenderer()
+    S.aim = false S.autoShoot = false S.aimFovCircle = false
     S.aura = false S.autoKill = false S.killAll = false
     S.knifeAim = false S.knifeAuto = false
     S.esp = false S.espName = false S.arrow = false
@@ -1839,7 +2090,6 @@ _G.ApexMM2_Cleanup = function()
     S.hitbox = false
     applyHitbox()
     S.autoDodge = false S.antiGrief = false S.autoWin = false
-    S.routeRecording = false S.recSamples = {}
     toggleFly(false) toggleNoclip(false) toggleInvis(false) toggleBhop(false) toggleSpin(false)
     if S.spinTrack then pcall(function() S.spinTrack:Stop(0.2) end) end
     toggleAntiFling(false) toggleAntiCoin(false) toggleGod(false) toggleXray(false)

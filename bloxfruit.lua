@@ -1,4 +1,3 @@
-
 if _G.ApexBF_Cleanup then pcall(_G.ApexBF_Cleanup) end
 
 local AIRFLOW_CACHE = "Airflow_Cache.luau"

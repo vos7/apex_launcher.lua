@@ -777,7 +777,7 @@ local okWin, errWin = pcall(function()
         ToggleUIKeybind = Enum.KeyCode.RightShift,
         Keybind = Enum.KeyCode.RightShift,
         Size = UDim2.fromOffset(900, 640),
-        loading = false,
+        Loading = false,
     })
 end)
 
@@ -785,7 +785,7 @@ if not okWin or not Window then
     print("[APEX SCANNER] CreateWindow full params failed: " .. tostring(errWin))
     print("[APEX SCANNER] Trying minimal CreateWindow...")
     local ok2, w = pcall(function()
-        return Airflow:CreateWindow({ Name = "APEX SCANNER", loading = false })
+        return Airflow:CreateWindow({ Name = "APEX SCANNER", Loading = false })
     end)
     if ok2 and w then
         Window = w

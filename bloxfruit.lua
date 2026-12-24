@@ -1,6 +1,51 @@
 if _G.ApexBF_Cleanup then pcall(_G.ApexBF_Cleanup) end
 
-local Airflow = loadstring(game:HttpGet("https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau"))()
+local AIRFLOW_CACHE = "Airflow_Cache.luau"
+local function loadAirflow()
+    local url = "https://raw.githubusercontent.com/bobloscript/Robly_Airflow/main/Source.luau"
+    local src = nil
+
+    local cacheOk, cacheSrc = pcall(function()
+        if type(isfile) == "function" and isfile(AIRFLOW_CACHE) and type(readfile) == "function" then
+            return readfile(AIRFLOW_CACHE)
+        end
+        return nil
+    end)
+    if cacheOk and type(cacheSrc) == "string" and #cacheSrc > 500 then src = cacheSrc end
+
+    if not src then
+        local httpOk, httpSrc = pcall(function() return game:HttpGet(url) end)
+        if httpOk and type(httpSrc) == "string" and #httpSrc > 500 then src = httpSrc end
+    end
+    if not src and type(request) == "function" then
+        local requestOk, response = pcall(request, {Url = url, Method = "GET", Timeout = 10})
+        if requestOk and type(response) == "table" and response.StatusCode == 200 and type(response.Body) == "string" then
+            src = response.Body
+        end
+    end
+    if not src and type(http_request) == "function" then
+        local requestOk, response = pcall(http_request, {Url = url, Method = "GET"})
+        if requestOk and type(response) == "table" and response.StatusCode == 200 and type(response.Body) == "string" then
+            src = response.Body
+        end
+    end
+    if type(src) ~= "string" or #src < 500 then return nil end
+
+    local fnOk, fn = pcall(loadstring, src)
+    if not fnOk or type(fn) ~= "function" then return nil end
+    local execOk, lib = pcall(fn)
+    if not execOk or type(lib) ~= "table" or type(lib.CreateWindow) ~= "function" then return nil end
+
+    pcall(function()
+        if type(writefile) == "function" and type(src) == "string" then
+            writefile(AIRFLOW_CACHE, src)
+        end
+    end)
+    return lib
+end
+
+local Airflow = loadAirflow()
+if not Airflow then error("Airflow load failed - check network or Airflow_Cache.luau") end
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
@@ -151,6 +196,7 @@ local BOSSES = {
 local S = {
     autoFarm=false, farmMode="Smart", autoQuest=true, autoBuso=true,
     attackDelay=0.1, farmRange=600,
+    fastAttack=false, targetOnly=true,
     autoChest=false, autoBerry=false, autoBone=false,
     autoElite=false, autoCake=false, autoDough=false,
     autoMaterial=false, materialName="Ectoplasm",
@@ -183,6 +229,18 @@ local function throttle(key, dt)
 end
 
 local function addConn(c) table.insert(S.conns, c) return c end
+
+local loops = {}
+
+local function setLoop(name, on, event, fn)
+    if on and not loops[name] and event and fn then
+        local ok, conn = pcall(function() return event:Connect(fn) end)
+        if ok then loops[name] = conn end
+    elseif not on and loops[name] then
+        pcall(function() loops[name]:Disconnect() end)
+        loops[name] = nil
+    end
+end
 
 local function startLoop(name, fn)
     if S.running[name] then return end
@@ -454,7 +512,7 @@ local function farmLoop()
 
     local root = hrp() if not root then return end
     local enemies = getEnemies()
-    if hasQuest and S.autoQuest then
+    if S.targetOnly and hasQuest and S.autoQuest then
         local qE = matchQuestEnemies(S.questKey, S.questIdx)
         if #qE > 0 then enemies = qE end
     end
@@ -900,324 +958,348 @@ if bestQuest then
     S.questIdx = bestQuest.idx
 end
 
-local Window = Airflow:CreateWindow({
-    Name = "APEX BLOX FRUITS",
-    LoadingSubtitle = LP.Name.." | "..seaLabel.." | Lv "..tostring(level),
-    Icon = "anchor",
-    ToggleUIKeybind = "RightShift",
-    ConfigurationSaving = {Enabled = false},
-    Home = {Tier = "Free", Stats = {"Players","FPS","Ping"}, SupportedExecutors = {"Delta","Potassium","Codex"}},
-})
+local cleanedUp = false
 
-local FarmTab = Window:CreateTab({Name = "Farming", Icon = "sprout", Desc = "Auto farm and quests"})
-local CombatTab = Window:CreateTab({Name = "Combat", Icon = "sword", Desc = "Attack and aim"})
-local StatsTab = Window:CreateTab({Name = "Stats", Icon = "bar-chart", Desc = "Auto allocate stats"})
-local TPTab = Window:CreateTab({Name = "Teleport", Icon = "map-pin", Desc = "Seas and world"})
-local ESPTab = Window:CreateTab({Name = "ESP", Icon = "eye", Desc = "Visual overlays"})
-local MoveTab = Window:CreateTab({Name = "Movement", Icon = "move", Desc = "Speed, fly, noclip"})
-local MiscTab = Window:CreateTab({Name = "Misc", Icon = "settings", Desc = "Extra tools"})
+local Window = nil
+local okWin, winResult = pcall(function()
+    return Airflow:CreateWindow({
+        Name = "APEX BLOX FRUITS",
+        LoadingSubtitle = LP.Name .. " | " .. seaLabel .. " | Lv " .. tostring(level),
+        ToggleUIKeybind = Enum.KeyCode.RightShift,
+        Keybind = Enum.KeyCode.RightShift,
+        Size = UDim2.fromOffset(900, 640),
+        Loading = false,
+    })
+end)
+if okWin and winResult then
+    Window = winResult
+else
+    local okMinimal, minimalWindow = pcall(function()
+        return Airflow:CreateWindow({Name = "APEX BLOX FRUITS", Loading = false})
+    end)
+    if okMinimal then Window = minimalWindow end
+end
+if not Window then error("APEX BLOX FRUITS: CreateWindow failed") end
 
-local FarmL = FarmTab:AddLeftGroupbox({Name = "Auto Farm", Icon = "crosshair"})
-local FarmR = FarmTab:AddRightGroupbox({Name = "Quest + Debug", Icon = "list"})
-
-FarmL:CreateToggle({Name = "Auto Farm", Flag = "autofarm", CurrentValue = false, Callback = function(v)
-    S.autoFarm = v
-    if v then
-        if S.questKey == "" then
-            local bq = bestForLevel(getSea(), getLevel())
-            if bq then S.questKey = bq.key S.questIdx = bq.idx end
-        end
-        startLoop("farm", farmLoop)
-        S.statusText = "Auto Farm ON"
-    else
-        stopLoop("farm")
-        S.statusText = "Idle"
-    end
-end})
-
-FarmL:CreateDropdown({Name = "Farm Mode", Options = {"Smart","Boss","Nearest"}, CurrentOption = {"Smart"}, Callback = function(v)
-    S.farmMode = type(v) == "table" and v[1] or v
-end})
-
-FarmL:CreateToggle({Name = "Auto Quest", Flag = "autoquest", CurrentValue = true, Callback = function(v) S.autoQuest = v end})
-FarmL:CreateSlider({Name = "Farm Range", Range = {100,2000}, Increment = 50, Suffix = " studs", CurrentValue = 600, Callback = function(v) S.farmRange = v end})
-FarmL:CreateSlider({Name = "Attack Delay", Range = {0.05,0.5}, Increment = 0.01, Suffix = " s", CurrentValue = 0.1, Callback = function(v) S.attackDelay = v end})
-FarmL:CreateToggle({Name = "Auto Buso Haki", Flag = "autobuso", CurrentValue = true, Callback = function(v) S.autoBuso = v end})
-
-FarmL:CreateToggle({Name = "Auto Chest", Flag = "autochest", CurrentValue = false, Callback = function(v)
-    S.autoChest = v
-    if v then startLoop("chest", chestLoop) else stopLoop("chest") end
-end})
-FarmL:CreateToggle({Name = "Auto Berry", Flag = "autoberry", CurrentValue = false, Callback = function(v)
-    S.autoBerry = v
-    if v then startLoop("berry", berryLoop) else stopLoop("berry") end
-end})
-FarmL:CreateToggle({Name = "Auto Bone", Flag = "autobone", CurrentValue = false, Callback = function(v)
-    S.autoBone = v
-    if v then startLoop("bone", boneLoop) else stopLoop("bone") end
-end})
-FarmL:CreateToggle({Name = "Auto Elite", Flag = "autoelite", CurrentValue = false, Callback = function(v)
-    S.autoElite = v
-    if v then startLoop("elite", eliteLoop) else stopLoop("elite") end
-end})
-FarmL:CreateToggle({Name = "Auto Cake Prince", Flag = "autocake", CurrentValue = false, Callback = function(v)
-    S.autoCake = v
-    if v then startLoop("cake", cakeLoop) else stopLoop("cake") end
-end})
-FarmL:CreateToggle({Name = "Auto Dough King", Flag = "autodough", CurrentValue = false, Callback = function(v)
-    S.autoDough = v
-    if v then startLoop("dough", doughLoop) else stopLoop("dough") end
-end})
-FarmL:CreateToggle({Name = "Auto Material", Flag = "automaterial", CurrentValue = false, Callback = function(v)
-    S.autoMaterial = v
-    if v then startLoop("material", materialLoop) else stopLoop("material") end
-end})
-FarmL:CreateDropdown({Name = "Material", Options = {"Ectoplasm","Conjured Cocoa","Demonic Wisp","Dragon Scale","Mystic Droplet","Magma Ore","Fish Tail","Leather","Scrap Metal","Gunpowder"}, CurrentOption = {"Ectoplasm"}, Callback = function(v) S.materialName = type(v) == "table" and v[1] or v end})
-FarmL:CreateToggle({Name = "Auto Fruit Sniper", Flag = "autosniper", CurrentValue = false, Callback = function(v)
-    S.autoFruitSniper = v
-    if v then startLoop("sniper", fruitSniperLoop) else stopLoop("sniper") end
-end})
-
-FarmR:CreateLabel({Text = "Status", UpdateRate = 0.5, Update = function() return "Action: "..S.debugAction end})
-FarmR:CreateLabel({Text = "Quest", UpdateRate = 1, Update = function() return "Live: "..S.debugQuest end})
-FarmR:CreateLabel({Text = "Enemies", UpdateRate = 1, Update = function() return "Visible: "..tostring(S.debugEnemies) end})
-FarmR:CreateLabel({Text = "Profile", UpdateRate = 2, Update = function() return "Lv "..tostring(level).." | "..seaLabel.." | "..tostring(getBeli()).." Beli" end})
-
-local questLabels = {}
-for _, q in ipairs(currentQuests) do table.insert(questLabels, q.label) end
-if #questLabels == 0 then questLabels = {"(no quests)"} end
-local initialLabel = (bestQuest and bestQuest.label) or questLabels[1]
-
-FarmR:CreateDropdown({Name = "Quest", Options = questLabels, CurrentOption = {initialLabel}, Callback = function(v)
-    local chosen = type(v) == "table" and v[1] or v
-    for _, q in ipairs(currentQuests) do
-        if q.label == chosen then
-            S.questKey = q.key
-            S.questIdx = q.idx
-            return
-        end
-    end
-end})
-
-FarmR:CreateButton({Name = "Force Start Selected Quest", Callback = function()
-    if S.questKey ~= "" then task.spawn(tryStartQuest) end
-end})
-
-FarmR:CreateButton({Name = "Refresh Sea + Level", Callback = function()
-    seaNum = getSea()
-    level = getLevel()
-    seaLabel = "Sea "..tostring(seaNum)
-    currentQuests = buildQuestsForSea(seaNum)
-    bestQuest = bestForLevel(seaNum, level)
-    if bestQuest then S.questKey = bestQuest.key S.questIdx = bestQuest.idx end
-    Window:Notify({Title = "Refreshed", Text = seaLabel.." | Lv "..tostring(level), Type = "Info"})
-end})
-
-local bossLabels = {"(none)"}
-for _, b in ipairs(BOSSES) do table.insert(bossLabels, string.format("[Lv %d] %s", b.lv, b.name)) end
-
-FarmR:CreateDropdown({Name = "Boss", Options = bossLabels, CurrentOption = {"(none)"}, Callback = function(v)
-    local chosen = type(v) == "table" and v[1] or v
-    if chosen == "(none)" then S.bossName = ""
-    else S.bossName = chosen:gsub("^%[Lv %d+%] ", "") end
-end})
-
-local CombL = CombatTab:AddLeftGroupbox({Name = "Attack", Icon = "zap"})
-local CombR = CombatTab:AddRightGroupbox({Name = "Aim + Utility", Icon = "target"})
-
-CombL:CreateToggle({Name = "Auto Skills", Flag = "autoskills", CurrentValue = false, Callback = function(v)
-    S.autoSkills = v
-    if v then startLoop("skills", skillsLoop) else stopLoop("skills") end
-end})
-CombL:CreateSlider({Name = "Skill Delay", Range = {0.1,2}, Increment = 0.1, Suffix = " s", CurrentValue = 0.5, Callback = function(v) S.skillDelay = v end})
-CombL:CreateToggle({Name = "Kill Aura", Flag = "killaura", CurrentValue = false, Callback = function(v)
-    S.killAura = v
-    if v then startLoop("killaura", killAuraLoop) else stopLoop("killaura") end
-end})
-CombL:CreateSlider({Name = "Kill Aura Range", Range = {10,200}, Increment = 5, Suffix = " studs", CurrentValue = 30, Callback = function(v) S.killAuraRange = v end})
-
-CombR:CreateToggle({Name = "Silent Aim", Flag = "silentaim", CurrentValue = false, Callback = function(v)
-    S.silentAim = v
-    if v then installSilentAim() end
-end})
-CombR:CreateSlider({Name = "Silent Aim FOV", Range = {50,1000}, Increment = 25, Suffix = " studs", CurrentValue = 300, Callback = function(v) S.silentAimFOV = v end})
-CombR:CreateToggle({Name = "Bring Mobs", Flag = "bringmobs", CurrentValue = false, Callback = function(v)
-    S.bringMobs = v
-    if v then startLoop("bring", bringMobsLoop) else stopLoop("bring") end
-end})
-CombR:CreateSlider({Name = "Bring Distance", Range = {30,400}, Increment = 10, Suffix = " studs", CurrentValue = 120, Callback = function(v) S.bringDist = v end})
-
-local StatL = StatsTab:AddLeftGroupbox({Name = "Auto Stats", Icon = "bar-chart"})
-
-StatL:CreateToggle({Name = "Auto Allocate", Flag = "autostats", CurrentValue = false, Callback = function(v)
-    S.autoStats = v
-    if v then startLoop("stats", statsLoop) else stopLoop("stats") end
-end})
-StatL:CreateDropdown({Name = "Stat", Options = {"Melee","Defense","Sword","Gun","Demon Fruit"}, CurrentOption = {"Melee"}, Callback = function(v) S.statName = type(v) == "table" and v[1] or v end})
-StatL:CreateSlider({Name = "Points Per Tick", Range = {1,10}, Increment = 1, CurrentValue = 1, Callback = function(v) S.statPoints = v end})
-
-local TPL = TPTab:AddLeftGroupbox({Name = "Seas", Icon = "waves"})
-local TPR = TPTab:AddRightGroupbox({Name = "World TP", Icon = "map-pin"})
-
-TPL:CreateButton({Name = "Sea 1 (Main)", Callback = function() tpSea(1) end})
-TPL:CreateButton({Name = "Sea 2 (Dressrosa)", Callback = function() tpSea(2) end})
-TPL:CreateButton({Name = "Sea 3 (Zou)", Callback = function() tpSea(3) end})
-
-local locationMap = {}
-local locationLabels = {}
-
-local function rebuildLocations()
-    table.clear(locationMap)
-    table.clear(locationLabels)
-    for _, b in ipairs(BOSSES) do
-        locationMap[b.name] = b.pos
-        table.insert(locationLabels, b.name)
-    end
-    local wo = workspace:FindFirstChild("_WorldOrigin")
-    if wo then
-        local locs = wo:FindFirstChild("Locations")
-        if locs then
-            for _, p in ipairs(locs:GetChildren()) do
-                if p.Name ~= "" and not locationMap[p.Name] then
-                    local pos = getPos(p)
-                    if pos then
-                        locationMap[p.Name] = CFrame.new(pos)
-                        table.insert(locationLabels, p.Name)
-                    end
-                end
-            end
-        end
-    end
-    table.sort(locationLabels)
+local function safeTab(name, icon)
+    local ok, tab = pcall(function()
+        return Window:CreateTab({Name = name, Icon = icon})
+    end)
+    if ok and tab then return tab end
+    local fallbackOk, fallbackTab = pcall(function()
+        return Window:CreateTab({Name = name, Icon = "info"})
+    end)
+    if fallbackOk then return fallbackTab end
+    return nil
 end
 
-rebuildLocations()
-local selectedLoc = locationLabels[1] or "Warden"
-
-TPL:CreateDropdown({Name = "Location", Options = locationLabels, CurrentOption = {selectedLoc}, Callback = function(v) selectedLoc = type(v) == "table" and v[1] or v end})
-TPL:CreateButton({Name = "TP to Location", Callback = function()
-    local cf = locationMap[selectedLoc]
-    if cf then teleportTo(cf + Vector3.new(0, 5, 0)) end
-end})
-TPL:CreateButton({Name = "Refresh Locations", Callback = function() rebuildLocations() end})
-
-TPR:CreateButton({Name = "TP to Nearest Fruit", Callback = function()
-    local best = nearestOf(getFruits(), 1e6)
-    if best and best.part then teleportTo(best.part.CFrame + Vector3.new(0, 3, 0)) end
-end})
-TPR:CreateButton({Name = "TP to Nearest Chest", Callback = function()
-    local best = nearestOf(getChests(), 1e6)
-    if best and best.part then teleportTo(best.part.CFrame + Vector3.new(0, 3, 0)) end
-end})
-TPR:CreateButton({Name = "TP to Nearest Sea Beast", Callback = function()
-    local best = nearestOf(getSeaBeasts(), 1e6)
-    if best and best.part then teleportTo(best.part.CFrame + Vector3.new(0, 10, 0)) end
-end})
-TPR:CreateButton({Name = "Save Position", Callback = function()
-    local r = hrp()
-    if r then S.savedPos = r.CFrame end
-end})
-TPR:CreateButton({Name = "TP to Saved", Callback = function()
-    if S.savedPos then teleportTo(S.savedPos) end
-end})
-
-local EL = ESPTab:AddLeftGroupbox({Name = "ESP Targets", Icon = "eye"})
-local ER = ESPTab:AddRightGroupbox({Name = "World", Icon = "sun"})
-
-EL:CreateToggle({Name = "Players", Flag = "espp", CurrentValue = false, Callback = function(v)
-    S.espPlayers = v
-    if v then startLoop("esp", espLoop) end
-end})
-EL:CreateToggle({Name = "Enemies", Flag = "espe", CurrentValue = false, Callback = function(v)
-    S.espEnemies = v
-    if v then startLoop("esp", espLoop) end
-end})
-EL:CreateToggle({Name = "Bosses", Flag = "espb", CurrentValue = false, Callback = function(v)
-    S.espBosses = v
-    if v then startLoop("esp", espLoop) end
-end})
-EL:CreateToggle({Name = "Fruits", Flag = "espf", CurrentValue = false, Callback = function(v)
-    S.espFruits = v
-    if v then startLoop("esp", espLoop) end
-end})
-EL:CreateToggle({Name = "Chests", Flag = "espc", CurrentValue = false, Callback = function(v)
-    S.espChests = v
-    if v then startLoop("esp", espLoop) end
-end})
-EL:CreateToggle({Name = "Berries", Flag = "espbr", CurrentValue = false, Callback = function(v)
-    S.espBerries = v
-    if v then startLoop("esp", espLoop) end
-end})
-EL:CreateToggle({Name = "Sea Beasts", Flag = "espsb", CurrentValue = false, Callback = function(v)
-    S.espSeaBeasts = v
-    if v then startLoop("esp", espLoop) end
-end})
-
-ER:CreateToggle({Name = "Fullbright", Flag = "fb", CurrentValue = false, Callback = function(v)
-    S.fullbright = v
+local function notify(title, content, typeName)
     pcall(function()
-        if v then
-            Light.Ambient = Color3.new(1,1,1)
-            Light.OutdoorAmbient = Color3.new(1,1,1)
-            Light.Brightness = 2
-        else
-            Light.Ambient = origLight.Ambient
-            Light.OutdoorAmbient = origLight.OutdoorAmbient
-            Light.Brightness = origLight.Brightness
+        if type(Airflow.Notify) == "function" then
+            Airflow:Notify({
+                Title = title,
+                Content = content,
+                Type = typeName or "info",
+                Duration = 5,
+            })
+        elseif type(Window.Notify) == "function" then
+            Window:Notify({
+                Title = title,
+                Content = content,
+                Type = typeName or "info",
+                Duration = 5,
+            })
         end
     end)
-end})
+end
 
-local ML = MoveTab:AddLeftGroupbox({Name = "Speed / Jump", Icon = "move"})
-local MR = MoveTab:AddRightGroupbox({Name = "Fly / Noclip", Icon = "wind"})
-
-ML:CreateSlider({Name = "WalkSpeed", Range = {16,250}, Increment = 1, Suffix = " studs", CurrentValue = 16, Callback = function(v)
-    S.speedVal = v
-    if not S.running["speed"] then startLoop("speed", speedLoop) end
-end})
-ML:CreateSlider({Name = "JumpPower", Range = {50,500}, Increment = 1, Suffix = " studs", CurrentValue = 50, Callback = function(v)
-    S.jumpVal = v
-    if not S.running["jump"] then startLoop("jump", jumpLoop) end
-end})
-ML:CreateToggle({Name = "Infinite Jump", Flag = "infjump", CurrentValue = false, Callback = function(v) S.infJump = v end})
-
-MR:CreateToggle({Name = "Noclip", Flag = "noclip", CurrentValue = false, Callback = function(v)
-    S.noclip = v
-    if v then
-        startLoop("noclip", noclipLoop)
-    else
-        stopLoop("noclip")
-        for p, state in pairs(S.noclipSaved) do
-            pcall(function() if p and p.Parent then p.CanCollide = state end end)
+local function setBtnTitle(btn, text)
+    if type(btn) ~= "table" then return end
+    pcall(function()
+        if type(btn.SetTitle) == "function" then
+            btn:SetTitle(text)
+        elseif btn._title and typeof(btn._title) == "Instance" then
+            if btn._title:IsA("TextLabel") or btn._title:IsA("TextButton") then
+                btn._title.Text = text
+            end
         end
-        table.clear(S.noclipSaved)
+    end)
+end
+
+local function numberInput(value)
+    local n = tonumber(tostring(value or ""):match("^%s*([+-]?[%d%.]+)"))
+    return n
+end
+
+local FarmTab = safeTab("Farming", "sprout")
+local CombatTab = safeTab("Combat", "sword")
+local StatsTab = safeTab("Stats", "bar-chart")
+local TPTab = safeTab("Teleport", "map-pin")
+local ESPTab = safeTab("ESP", "eye")
+local MoveTab = safeTab("Movement", "move")
+local MiscTab = safeTab("Misc", "settings")
+
+if FarmTab then
+    local autoGroup = FarmTab:CreateGroupbox({Name = "Auto Farm"})
+    autoGroup:CreateToggle({
+        Name = "Auto Farm",
+        Desc = "Smart farm, quest, and enemy targeting",
+        Flag = "autofarm",
+        CurrentValue = false,
+        Callback = function(v)
+            S.autoFarm = v
+            if v then
+                if S.questKey == "" then
+                    local bq = bestForLevel(getSea(), getLevel())
+                    if bq then S.questKey = bq.key S.questIdx = bq.idx end
+                end
+                startLoop("farm", farmLoop)
+                S.statusText = "Auto Farm ON"
+            else
+                stopLoop("farm")
+                S.statusText = "Idle"
+            end
+        end,
+    })
+    autoGroup:CreateInput({
+        Name = "Farm Mode",
+        Desc = "Smart, Boss, or Nearest",
+        Default = "Smart",
+        Callback = function(v)
+            local mode = tostring(v or "")
+            if mode == "Boss" or mode == "Nearest" or mode == "Smart" then S.farmMode = mode end
+        end,
+    })
+    autoGroup:CreateToggle({
+        Name = "Auto Quest",
+        Desc = "Accept and track the selected quest",
+        Flag = "autoquest",
+        CurrentValue = true,
+        Callback = function(v) S.autoQuest = v end,
+    })
+    autoGroup:CreateInput({
+        Name = "Farm Range",
+        Desc = "100 to 2000 studs",
+        Default = "600",
+        Callback = function(v)
+            local n = numberInput(v)
+            if n then S.farmRange = math.clamp(n, 100, 2000) end
+        end,
+    })
+    autoGroup:CreateInput({
+        Name = "Attack Delay",
+        Desc = "0.05 to 0.5 seconds",
+        Default = "0.1",
+        Callback = function(v)
+            local n = numberInput(v)
+            if n then S.attackDelay = math.clamp(n, 0.05, 0.5) end
+        end,
+    })
+    autoGroup:CreateToggle({
+        Name = "Auto Buso Haki",
+        Desc = "Enable Buso while farming",
+        Flag = "autobuso",
+        CurrentValue = true,
+        Callback = function(v) S.autoBuso = v end,
+    })
+
+    local collectGroup = FarmTab:CreateGroupbox({Name = "Resources"})
+    collectGroup:CreateToggle({Name = "Auto Chest", Desc = "Collect nearby chests", Flag = "autochest", CurrentValue = false, Callback = function(v) S.autoChest = v if v then startLoop("chest", chestLoop) else stopLoop("chest") end end})
+    collectGroup:CreateToggle({Name = "Auto Berry", Desc = "Collect berry bushes", Flag = "autoberry", CurrentValue = false, Callback = function(v) S.autoBerry = v if v then startLoop("berry", berryLoop) else stopLoop("berry") end end})
+    collectGroup:CreateToggle({Name = "Auto Bone", Desc = "Farm bone enemies", Flag = "autobone", CurrentValue = false, Callback = function(v) S.autoBone = v if v then startLoop("bone", boneLoop) else stopLoop("bone") end end})
+    collectGroup:CreateToggle({Name = "Auto Elite", Desc = "Farm elite hunter enemies", Flag = "autoelite", CurrentValue = false, Callback = function(v) S.autoElite = v if v then startLoop("elite", eliteLoop) else stopLoop("elite") end end})
+    collectGroup:CreateToggle({Name = "Auto Cake Prince", Desc = "Farm cake prince enemies", Flag = "autocake", CurrentValue = false, Callback = function(v) S.autoCake = v if v then startLoop("cake", cakeLoop) else stopLoop("cake") end end})
+    collectGroup:CreateToggle({Name = "Auto Dough King", Desc = "Farm Dough King", Flag = "autodough", CurrentValue = false, Callback = function(v) S.autoDough = v if v then startLoop("dough", doughLoop) else stopLoop("dough") end end})
+    collectGroup:CreateToggle({Name = "Auto Material", Desc = "Farm the selected material", Flag = "automaterial", CurrentValue = false, Callback = function(v) S.autoMaterial = v if v then startLoop("material", materialLoop) else stopLoop("material") end end})
+    collectGroup:CreateInput({Name = "Material Name", Desc = "Example: Ectoplasm", Default = "Ectoplasm", Callback = function(v) S.materialName = tostring(v or "Ectoplasm") end})
+    collectGroup:CreateToggle({Name = "Auto Fruit Sniper", Desc = "Move to nearest fruits", Flag = "autosniper", CurrentValue = false, Callback = function(v) S.autoFruitSniper = v if v then startLoop("sniper", fruitSniperLoop) else stopLoop("sniper") end end})
+
+    local questGroup = FarmTab:CreateGroupbox({Name = "Quest and Status"})
+    questGroup:CreateInput({
+        Name = "Quest Key",
+        Desc = "Example: JungleQuest",
+        Default = tostring(S.questKey),
+        Callback = function(v)
+            local key = tostring(v or "")
+            if QUESTS[key] then S.questKey = key else notify("Quest", "Unknown quest key", "error") end
+        end,
+    })
+    questGroup:CreateInput({
+        Name = "Quest Index",
+        Desc = "Quest step number",
+        Default = tostring(S.questIdx),
+        Callback = function(v)
+            local n = numberInput(v)
+            if n then S.questIdx = math.max(1, math.floor(n)) end
+        end,
+    })
+    questGroup:CreateButton({Name = "Force Start Selected Quest", Desc = "Start quest now", Callback = function() if S.questKey ~= "" then task.spawn(tryStartQuest) end end})
+    questGroup:CreateButton({
+        Name = "Refresh Sea and Level",
+        Desc = "Refresh current profile",
+        Callback = function()
+            seaNum = getSea()
+            level = getLevel()
+            seaLabel = "Sea " .. tostring(seaNum)
+            currentQuests = buildQuestsForSea(seaNum)
+            bestQuest = bestForLevel(seaNum, level)
+            if bestQuest then S.questKey = bestQuest.key S.questIdx = bestQuest.idx end
+            notify("Refreshed", seaLabel .. " | Lv " .. tostring(level), "success")
+        end,
+    })
+    questGroup:CreateInput({
+        Name = "Boss Name",
+        Desc = "Leave empty for all bosses",
+        Default = "",
+        Callback = function(v) S.bossName = tostring(v or "") end,
+    })
+
+    local statusAction = questGroup:CreateButton({Name = "Action: Idle", Desc = "Live status", Callback = function() notify("Status", S.statusText, "info") end})
+    local statusQuest = questGroup:CreateButton({Name = "Quest: none", Desc = "Live quest status", Callback = function() notify("Quest", S.debugQuest, "info") end})
+    local statusEnemies = questGroup:CreateButton({Name = "Enemies: 0", Desc = "Visible enemies", Callback = function() notify("Enemies", tostring(S.debugEnemies), "info") end})
+    setLoop("statusLoop", true, RunService.Heartbeat, function()
+        if tick() - (S.timers.statusUi or 0) < 0.7 then return end
+        S.timers.statusUi = tick()
+        setBtnTitle(statusAction, "Action: " .. S.debugAction)
+        setBtnTitle(statusQuest, "Quest: " .. S.debugQuest)
+        setBtnTitle(statusEnemies, "Enemies: " .. tostring(S.debugEnemies))
+    end)
+end
+
+if CombatTab then
+    local attack = CombatTab:CreateGroupbox({Name = "Attack"})
+    attack:CreateToggle({Name = "Auto Skills", Desc = "Press Z, X, C, V, F", Flag = "autoskills", CurrentValue = false, Callback = function(v) S.autoSkills = v if v then startLoop("skills", skillsLoop) else stopLoop("skills") end end})
+    attack:CreateToggle({Name = "Fast Attack", Desc = "Reduce attack timing and cycle frequency", Flag = "fastattack", CurrentValue = false, Callback = function(v)
+        S.fastAttack = v
+        if v then S.attackDelay = math.min(S.attackDelay, 0.05) else S.attackDelay = math.max(S.attackDelay, 0.1) end
+    end})
+    attack:CreateToggle({Name = "Only Attack Quest Target", Desc = "Ignore enemies outside the active quest", Flag = "targetonly", CurrentValue = true, Callback = function(v) S.targetOnly = v end})
+    attack:CreateInput({Name = "Skill Delay", Desc = "0.1 to 2 seconds", Default = "0.5", Callback = function(v) local n = numberInput(v) if n then S.skillDelay = math.clamp(n, 0.1, 2) end end})
+    attack:CreateToggle({Name = "Kill Aura", Desc = "Attack enemies in range", Flag = "killaura", CurrentValue = false, Callback = function(v) S.killAura = v if v then startLoop("killaura", killAuraLoop) else stopLoop("killaura") end end})
+    attack:CreateInput({Name = "Kill Aura Range", Desc = "10 to 200 studs", Default = "30", Callback = function(v) local n = numberInput(v) if n then S.killAuraRange = math.clamp(n, 10, 200) end end})
+
+    local utility = CombatTab:CreateGroupbox({Name = "Aim and Utility"})
+    utility:CreateToggle({Name = "Silent Aim", Desc = "Redirect gun shots", Flag = "silentaim", CurrentValue = false, Callback = function(v) S.silentAim = v if v then installSilentAim() end end})
+    utility:CreateInput({Name = "Silent Aim FOV", Desc = "50 to 1000 studs", Default = "300", Callback = function(v) local n = numberInput(v) if n then S.silentAimFOV = math.clamp(n, 50, 1000) end end})
+    utility:CreateToggle({Name = "Bring Mobs", Desc = "Move nearby enemies closer", Flag = "bringmobs", CurrentValue = false, Callback = function(v) S.bringMobs = v if v then startLoop("bring", bringMobsLoop) else stopLoop("bring") end end})
+    utility:CreateInput({Name = "Bring Distance", Desc = "30 to 400 studs", Default = "120", Callback = function(v) local n = numberInput(v) if n then S.bringDist = math.clamp(n, 30, 400) end end})
+end
+
+if StatsTab then
+    local stats = StatsTab:CreateGroupbox({Name = "Auto Stats"})
+    stats:CreateToggle({Name = "Auto Allocate", Desc = "Automatically spend stat points", Flag = "autostats", CurrentValue = false, Callback = function(v) S.autoStats = v if v then startLoop("stats", statsLoop) else stopLoop("stats") end end})
+    stats:CreateInput({Name = "Stat", Desc = "Melee, Defense, Sword, Gun, or Demon Fruit", Default = "Melee", Callback = function(v) S.statName = tostring(v or "Melee") end})
+    stats:CreateInput({Name = "Points Per Tick", Desc = "1 to 10 points", Default = "1", Callback = function(v) local n = numberInput(v) if n then S.statPoints = math.clamp(math.floor(n), 1, 10) end end})
+end
+
+if TPTab then
+    local seas = TPTab:CreateGroupbox({Name = "Seas"})
+    seas:CreateButton({Name = "Sea 1 (Main)", Desc = "Travel to Sea 1", Callback = function() tpSea(1) end})
+    seas:CreateButton({Name = "Sea 2 (Dressrosa)", Desc = "Travel to Sea 2", Callback = function() tpSea(2) end})
+    seas:CreateButton({Name = "Sea 3 (Zou)", Desc = "Travel to Sea 3", Callback = function() tpSea(3) end})
+
+    local locations = TPTab:CreateGroupbox({Name = "World Teleport"})
+    local locationMap = {}
+    local locationNames = {}
+    for _, b in ipairs(BOSSES) do
+        locationMap[b.name] = b.pos
+        table.insert(locationNames, b.name)
     end
-end})
+    local selectedLoc = locationNames[1] or "Warden"
+    locations:CreateInput({Name = "Location", Desc = "Boss or world location name", Default = selectedLoc, Callback = function(v) selectedLoc = tostring(v or "") end})
+    locations:CreateButton({Name = "Teleport to Location", Desc = "Teleport to entered location", Callback = function()
+        local cf = locationMap[selectedLoc]
+        if cf then
+            teleportTo(cf + Vector3.new(0, 5, 0))
+        else
+            local wo = workspace:FindFirstChild("_WorldOrigin")
+            local locs = wo and wo:FindFirstChild("Locations")
+            local inst = locs and locs:FindFirstChild(selectedLoc)
+            local pos = inst and getPos(inst)
+            if pos then teleportTo(CFrame.new(pos + Vector3.new(0, 5, 0))) end
+        end
+    end})
+    locations:CreateButton({Name = "Nearest Fruit", Desc = "Teleport to nearest fruit", Callback = function() local best = nearestOf(getFruits(), 1e6) if best and best.part then teleportTo(best.part.CFrame + Vector3.new(0, 3, 0)) end end})
+    locations:CreateButton({Name = "Nearest Chest", Desc = "Teleport to nearest chest", Callback = function() local best = nearestOf(getChests(), 1e6) if best and best.part then teleportTo(best.part.CFrame + Vector3.new(0, 3, 0)) end end})
+    locations:CreateButton({Name = "Nearest Sea Beast", Desc = "Teleport to nearest sea beast", Callback = function() local best = nearestOf(getSeaBeasts(), 1e6) if best and best.part then teleportTo(best.part.CFrame + Vector3.new(0, 10, 0)) end end})
+    locations:CreateButton({Name = "Save Position", Desc = "Save current position", Callback = function() local r = hrp() if r then S.savedPos = r.CFrame notify("Saved", "Position saved", "success") end end})
+    locations:CreateButton({Name = "Teleport to Saved", Desc = "Return to saved position", Callback = function() if S.savedPos then teleportTo(S.savedPos) else notify("Teleport", "No position saved", "warning") end end})
+end
 
-MR:CreateToggle({Name = "Fly", Flag = "fly", CurrentValue = false, Callback = function(v)
-    S.fly = v
-    if v then
-        startLoop("fly", flyLoop)
-    else
-        stopLoop("fly")
-        destroyFly()
-        local h = hum()
-        if h then pcall(function() h.PlatformStand = false end) end
-    end
-end})
-MR:CreateSlider({Name = "Fly Speed", Range = {20,300}, Increment = 5, Suffix = " studs", CurrentValue = 80, Callback = function(v) S.flySpd = v end})
+if ESPTab then
+    local targets = ESPTab:CreateGroupbox({Name = "ESP Targets"})
+    targets:CreateToggle({Name = "Players", Desc = "Show player ESP", Flag = "espp", CurrentValue = false, Callback = function(v) S.espPlayers = v if v then startLoop("esp", espLoop) end end})
+    targets:CreateToggle({Name = "Enemies", Desc = "Show enemy ESP", Flag = "espe", CurrentValue = false, Callback = function(v) S.espEnemies = v if v then startLoop("esp", espLoop) end end})
+    targets:CreateToggle({Name = "Bosses", Desc = "Show boss ESP", Flag = "espb", CurrentValue = false, Callback = function(v) S.espBosses = v if v then startLoop("esp", espLoop) end end})
+    targets:CreateToggle({Name = "Fruits", Desc = "Show fruit ESP", Flag = "espf", CurrentValue = false, Callback = function(v) S.espFruits = v if v then startLoop("esp", espLoop) end end})
+    targets:CreateToggle({Name = "Chests", Desc = "Show chest ESP", Flag = "espc", CurrentValue = false, Callback = function(v) S.espChests = v if v then startLoop("esp", espLoop) end end})
+    targets:CreateToggle({Name = "Berries", Desc = "Show berry ESP", Flag = "espbr", CurrentValue = false, Callback = function(v) S.espBerries = v if v then startLoop("esp", espLoop) end end})
+    targets:CreateToggle({Name = "Sea Beasts", Desc = "Show sea beast ESP", Flag = "espsb", CurrentValue = false, Callback = function(v) S.espSeaBeasts = v if v then startLoop("esp", espLoop) end end})
 
-local MisL = MiscTab:AddLeftGroupbox({Name = "Server", Icon = "globe"})
+    local world = ESPTab:CreateGroupbox({Name = "World"})
+    world:CreateToggle({
+        Name = "Fullbright",
+        Desc = "Brighten the world",
+        Flag = "fb",
+        CurrentValue = false,
+        Callback = function(v)
+            S.fullbright = v
+            pcall(function()
+                if v then
+                    Light.Ambient = Color3.new(1,1,1)
+                    Light.OutdoorAmbient = Color3.new(1,1,1)
+                    Light.Brightness = 2
+                else
+                    Light.Ambient = origLight.Ambient
+                    Light.OutdoorAmbient = origLight.OutdoorAmbient
+                    Light.Brightness = origLight.Brightness
+                end
+            end)
+        end,
+    })
+end
 
-MisL:CreateToggle({Name = "Anti-AFK", Flag = "antiafk", CurrentValue = true, Callback = function(v) S.antiAfk = v end})
-MisL:CreateButton({Name = "Rejoin Server", Callback = function() pcall(function() TS:Teleport(game.PlaceId, LP) end) end})
-MisL:CreateButton({Name = "Server Hop", Callback = function() serverHop() end})
-MisL:CreateButton({Name = "Unload Script", Callback = function() if _G.ApexBF_Cleanup then pcall(_G.ApexBF_Cleanup) end end})
+if MoveTab then
+    local move = MoveTab:CreateGroupbox({Name = "Movement"})
+    move:CreateInput({Name = "WalkSpeed", Desc = "16 to 250", Default = "16", Callback = function(v) local n = numberInput(v) if n then S.speedVal = math.clamp(n, 16, 250) if not S.running["speed"] then startLoop("speed", speedLoop) end end end})
+    move:CreateInput({Name = "JumpPower", Desc = "50 to 500", Default = "50", Callback = function(v) local n = numberInput(v) if n then S.jumpVal = math.clamp(n, 50, 500) if not S.running["jump"] then startLoop("jump", jumpLoop) end end end})
+    move:CreateToggle({Name = "Infinite Jump", Desc = "Jump repeatedly while held", Flag = "infjump", CurrentValue = false, Callback = function(v) S.infJump = v end})
+    move:CreateToggle({Name = "Noclip", Desc = "Disable character collision", Flag = "noclip", CurrentValue = false, Callback = function(v)
+        S.noclip = v
+        if v then
+            startLoop("noclip", noclipLoop)
+        else
+            stopLoop("noclip")
+            for p, state in pairs(S.noclipSaved) do pcall(function() if p and p.Parent then p.CanCollide = state end end) end
+            table.clear(S.noclipSaved)
+        end
+    end})
+    move:CreateToggle({Name = "Fly", Desc = "Mobile and keyboard fly", Flag = "fly", CurrentValue = false, Callback = function(v)
+        S.fly = v
+        if v then
+            startLoop("fly", flyLoop)
+        else
+            stopLoop("fly")
+            destroyFly()
+            local h = hum()
+            if h then pcall(function() h.PlatformStand = false end) end
+        end
+    end})
+    move:CreateInput({Name = "Fly Speed", Desc = "20 to 300 studs", Default = "80", Callback = function(v) local n = numberInput(v) if n then S.flySpd = math.clamp(n, 20, 300) end end})
+end
+
+if MiscTab then
+    local misc = MiscTab:CreateGroupbox({Name = "Server"})
+    misc:CreateToggle({Name = "Anti-AFK", Desc = "Prevent idle kick", Flag = "antiafk", CurrentValue = true, Callback = function(v) S.antiAfk = v end})
+    misc:CreateButton({Name = "Rejoin Server", Desc = "Rejoin this server", Callback = function() pcall(function() TS:Teleport(game.PlaceId, LP) end) end})
+    misc:CreateButton({Name = "Server Hop", Desc = "Join another server", Callback = function() serverHop() end})
+    misc:CreateButton({Name = "Unload Script", Desc = "Stop APEX Blox Fruits", Callback = function() if _G.ApexBF_Cleanup then pcall(_G.ApexBF_Cleanup) end end})
+end
 
 addConn(UIS.JumpRequest:Connect(function()
     if S.infJump then
         local h = hum()
-        if h then h:ChangeState(Enum.HumanoidStateType.Jumping) end
+        if h then pcall(function() h:ChangeState(Enum.HumanoidStateType.Jumping) end) end
     end
 end))
 
@@ -1230,27 +1312,31 @@ addConn(LP.Idled:Connect(function()
     end
 end))
 
-task.spawn(function()
-    while true do
-        task.wait(5)
-        local newSea = getSea()
-        local newLevel = getLevel()
-        if newSea ~= seaNum then
-            seaNum = newSea
-            seaLabel = "Sea "..tostring(seaNum)
-            currentQuests = buildQuestsForSea(seaNum)
-            bestQuest = bestForLevel(seaNum, newLevel)
-            if bestQuest then S.questKey = bestQuest.key S.questIdx = bestQuest.idx end
-            Window:Notify({Title = "Sea Changed", Text = seaLabel.." | Lv "..tostring(newLevel), Type = "Info"})
-        end
-        if newLevel ~= level then level = newLevel end
+local lastSeaCheck = 0
+setLoop("seaLoop", true, RunService.Heartbeat, function()
+    if cleanedUp or tick() - lastSeaCheck < 5 then return end
+    lastSeaCheck = tick()
+    local newSea = getSea()
+    local newLevel = getLevel()
+    if newSea ~= seaNum then
+        seaNum = newSea
+        seaLabel = "Sea " .. tostring(seaNum)
+        currentQuests = buildQuestsForSea(seaNum)
+        bestQuest = bestForLevel(seaNum, newLevel)
+        if bestQuest then S.questKey = bestQuest.key S.questIdx = bestQuest.idx end
+        notify("Sea Changed", seaLabel .. " | Lv " .. tostring(newLevel), "info")
     end
+    if newLevel ~= level then level = newLevel end
 end)
 
 _G.ApexBF_Cleanup = function()
+    if cleanedUp then return end
+    cleanedUp = true
     for name in pairs(S.running) do S.running[name] = false end
     for _, c in ipairs(S.conns) do pcall(function() c:Disconnect() end) end
     table.clear(S.conns)
+    for name in pairs(loops) do setLoop(name, false) end
+    table.clear(loops)
     for inst in pairs(S.espCache) do clearESP(inst) end
     for p, state in pairs(S.noclipSaved) do
         pcall(function() if p and p.Parent then p.CanCollide = state end end)
@@ -1258,14 +1344,14 @@ _G.ApexBF_Cleanup = function()
     table.clear(S.noclipSaved)
     destroyFly()
     local h = hum()
-    if h then pcall(function() h.WalkSpeed=16 h.UseJumpPower=true h.JumpPower=50 h.PlatformStand=false end) end
+    if h then pcall(function() h.WalkSpeed = 16 h.UseJumpPower = true h.JumpPower = 50 h.PlatformStand = false end) end
     pcall(function()
         Light.Ambient = origLight.Ambient
         Light.OutdoorAmbient = origLight.OutdoorAmbient
         Light.Brightness = origLight.Brightness
     end)
-    if Window and Window.Destroy then pcall(function() Window:Destroy() end) end
+    if Window and type(Window.Destroy) == "function" then pcall(function() Window:Destroy() end) end
     _G.ApexBF_Cleanup = nil
 end
 
-Window:Notify({Title = "APEX BLOX FRUITS", Text = seaLabel.." | Lv "..tostring(level).." | v4.0", Type = "Info"})
+notify("APEX BLOX FRUITS", seaLabel .. " | Lv " .. tostring(level) .. " | v4.0", "info")

@@ -48,6 +48,7 @@ local spyRefreshFn = nil
 
 local conns = {}
 local loops = {}
+local cleanedUp = false
 
 local function addConn(c)
     table.insert(conns, c)
@@ -127,14 +128,6 @@ local function loadAirflow()
         if ok2 and type(r) == "table" and r.StatusCode == 200 and type(r.Body) == "string" then
             src = r.Body
             print("[APEX SCANNER] Fetched via http_request()")
-        end
-    end
-
-    if not src and type(syn) == "table" and type(syn.request) == "function" then
-        local ok2, r = pcall(syn.request, { Url = url, Method = "GET" })
-        if ok2 and type(r) == "table" and r.StatusCode == 200 and type(r.Body) == "string" then
-            src = r.Body
-            print("[APEX SCANNER] Fetched via syn.request()")
         end
     end
 
@@ -453,10 +446,15 @@ end
 
 local function scanAllAsync()
     if D.scanning then return end
+    if cleanedUp then return end
     D.scanning = true
     D.processed = 0
     task.spawn(function()
         local t0 = os.clock()
+        if cleanedUp then
+            D.scanning = false
+            return
+        end
         D.remotes = {}
         D.functions = {}
         D.attributes = {}
@@ -483,6 +481,10 @@ local function scanAllAsync()
         }
 
         for _, root in ipairs(roots) do
+            if cleanedUp then
+                D.scanning = false
+                return
+            end
             if root.inst then
                 local ok, desc = pcall(root.inst.GetDescendants, root.inst)
                 if ok and desc then
@@ -498,7 +500,9 @@ local function scanAllAsync()
             task.wait()
         end
 
-        for _, c in ipairs(Workspace:GetChildren()) do
+        local wsChildren = {}
+        pcall(function() wsChildren = Workspace:GetChildren() end)
+        for _, c in ipairs(wsChildren) do
             local cc, dc = 0, 0
             pcall(function()
                 cc = #c:GetChildren()
@@ -512,7 +516,9 @@ local function scanAllAsync()
             })
         end
 
-        for _, c in ipairs(RS:GetChildren()) do
+        local rsChildren = {}
+        pcall(function() rsChildren = RS:GetChildren() end)
+        for _, c in ipairs(rsChildren) do
             local cc, dc = 0, 0
             pcall(function()
                 cc = #c:GetChildren()
@@ -635,8 +641,9 @@ local function scanAllAsync()
             end
         end
 
-        local fpdh = Workspace.FallenPartsDestroyHeight
-        if fpdh and fpdh > -500 then
+        local fpdh = nil
+        pcall(function() fpdh = Workspace.FallenPartsDestroyHeight end)
+        if type(fpdh) == "number" and fpdh > -500 then
             addVuln("low", "Standard Void Height",
                 "FallenPartsDestroyHeight = " .. tostring(fpdh),
                 "Workspace", "workspace")
@@ -679,7 +686,7 @@ local function scanAllAsync()
             #D.tools, #D.scripts, #D.clickDetectors, #D.proximityPrompts, #D.vulns))
 
         for _, cb in ipairs(scanDoneCallbacks) do
-            pcall(cb)
+            if not cleanedUp then pcall(cb) end
         end
     end)
 end
@@ -735,7 +742,13 @@ local function startSpy()
                     end
                 end)
             end
-            return oldNamecall(self, ...)
+            local results = table.pack(pcall(oldNamecall, self, ...))
+            if not results[1] then
+                error(tostring(results[2]))
+            end
+            if results.n > 1 then
+                return table.unpack(results, 2, results.n)
+            end
         end
         oldNamecall = hookmetamethod(game, "__namecall", spyHookFn)
     end)
@@ -757,7 +770,8 @@ end
 
 local function parseArgs(text)
     if text == nil or tostring(text):match("^%s*$") then return {} end
-    local fn, err = loadstring("return " .. tostring(text))
+    local okLoad, fn, err = pcall(loadstring, "return " .. tostring(text))
+    if not okLoad then return nil, tostring(fn) end
     if not fn then return nil, tostring(err) end
     local packed = table.pack(pcall(fn))
     if not packed[1] then return nil, tostring(packed[2]) end
@@ -1562,6 +1576,7 @@ task.spawn(function()
 end)
 
 _G.ApexScanner_Cleanup = function()
+    cleanedUp = true
     pcall(stopSpy)
     pcall(saveConfig)
     for _, c in ipairs(conns) do
@@ -1574,9 +1589,7 @@ _G.ApexScanner_Cleanup = function()
     table.clear(loops)
     table.clear(listRefreshers)
     pcall(function()
-        if type(Airflow.Destroy) == "function" then
-            Airflow:Destroy()
-        elseif type(Window.Destroy) == "function" then
+        if type(Window.Destroy) == "function" then
             Window:Destroy()
         end
     end)

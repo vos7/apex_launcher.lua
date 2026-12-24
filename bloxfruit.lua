@@ -1,3 +1,5 @@
+-- APEX BLOX FRUITS v5.1
+
 if _G.ApexBF_Cleanup then pcall(_G.ApexBF_Cleanup) end
 
 local AIRFLOW_CACHE = "Airflow_Cache.luau"
@@ -46,6 +48,8 @@ local Light = game:GetService("Lighting")
 local TS = game:GetService("TeleportService")
 local LP = Players.LocalPlayer
 
+local unpackFn = table.unpack or unpack
+
 local function char() return LP.Character end
 local function hrp() local c = char() return c and c:FindFirstChild("HumanoidRootPart") end
 local function hum() local c = char() return c and c:FindFirstChildOfClass("Humanoid") end
@@ -63,7 +67,11 @@ local hasCloneref = type(cloneref) == "function"
 
 local function invokeComm(...)
     if not CommF then return nil end
-    local ok, res = pcall(function() return CommF:InvokeServer(...) end)
+    local args = {...}
+    local n = select("#", ...)
+    local ok, res = pcall(function()
+        return CommF:InvokeServer(unpackFn(args, 1, n))
+    end)
     return ok and res or nil
 end
 
@@ -1004,7 +1012,7 @@ local function installSilentAim()
                         if target then
                             args[1] = target.Position
                             args[2] = {target}
-                            return old(self, unpack(args))
+                            return old(self, unpackFn(args))
                         end
                     end
                 end
@@ -1593,4 +1601,4 @@ _G.ApexBF_Cleanup = function()
     _G.ApexBF_Cleanup = nil
 end
 
-notify("APEX BLOX FRUITS", seaLabel.." | Lv "..tostring(level).." | v5.0", "info")
+notify("APEX BLOX FRUITS", seaLabel.." | Lv "..tostring(level).." | v5.1", "info")

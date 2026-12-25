@@ -1,6 +1,3 @@
--- APEX PRISON LIFE - Skeleton v1
--- PlaceId: 155615604
-
 if _G.ApexPL_Cleanup then pcall(_G.ApexPL_Cleanup) end
 
 local Airflow
@@ -20,7 +17,6 @@ local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
 local RS = game:GetService("ReplicatedStorage")
-local Teams = game:GetService("Teams")
 local VU = game:GetService("VirtualUser")
 local TS = game:GetService("TeleportService")
 local HttpService = game:GetService("HttpService")
@@ -43,12 +39,14 @@ local TEAM_COLORS = {
     Guards = Color3.fromRGB(80, 150, 255),
     Inmates = Color3.fromRGB(255, 160, 60),
     Criminals = Color3.fromRGB(255, 80, 80),
+    Hostile = Color3.fromRGB(255, 40, 40),
     Neutral = Color3.fromRGB(200, 200, 200),
 }
 
 local GUN_NAMES = {
     "AK-47", "M4A1", "FAL", "MP5",
     "Remington 870", "M700", "Revolver", "M9",
+    "Taser",
 }
 
 local S = {
@@ -56,6 +54,7 @@ local S = {
     autoArrest = false, arrestCooldown = 5.25,
     autoShoot = false, autoShootRange = 500,
     esp = true, espName = false, espRoleColor = true,
+    espShowAttrs = true,
     espCache = {},
     fly = false, flySpeed = 80, flyVel = nil, flyGyro = nil,
     noclip = false, noclipConn = nil, noclipSaved = {},
@@ -102,8 +101,35 @@ local function getPlayerTeam(p)
     return "Neutral"
 end
 
+local function isCriminal(p)
+    if not p or not p.Character then return false end
+    local ok, hostile = pcall(function() return p.Character:GetAttribute("Hostile") end)
+    if ok and hostile == true then return true end
+    local role = getPlayerTeam(p)
+    return role == "Criminals"
+end
+
+local function isTrespassing(p)
+    if not p or not p.Character then return false end
+    local ok, v = pcall(function() return p.Character:GetAttribute("Trespassing") end)
+    return ok and v == true
+end
+
+local function isArmed(p)
+    if not p or not p.Character then return false end
+    local ok, v = pcall(function() return p.Character:GetAttribute("EquippedHostileTool") end)
+    return ok and v == true
+end
+
 local function getRoleColor(role)
     return TEAM_COLORS[role] or TEAM_COLORS.Neutral
+end
+
+local function getPlayerColor(p)
+    if not S.espRoleColor then return Color3.fromRGB(255, 100, 100) end
+    if isCriminal(p) then return TEAM_COLORS.Criminals end
+    local role = S.teams[p] or "Neutral"
+    return getRoleColor(role)
 end
 
 local function refreshTeams()
@@ -111,7 +137,7 @@ local function refreshTeams()
         if p ~= LP then
             local role = getPlayerTeam(p)
             S.teams[p] = role
-            if role == "Criminals" then
+            if isCriminal(p) then
                 S.criminals[p] = true
             else
                 S.criminals[p] = nil
@@ -144,6 +170,18 @@ local function getItemHandler()
     })
 end
 
+local function getInteractRemote()
+    return findRemote({
+        {"ReplicatedStorage", "Remotes", "InteractWithItem"},
+    }, "RemoteFunction")
+end
+
+local function getGiverPressed()
+    return findRemote({
+        {"ReplicatedStorage", "Remotes", "GiverPressed"},
+    }, "RemoteEvent")
+end
+
 local function getMeleeRemote()
     return findRemote({
         {"ReplicatedStorage", "meleeEvent"},
@@ -161,13 +199,13 @@ end
 local function getArrestRemote()
     return findRemote({
         {"ReplicatedStorage", "Remotes", "ArrestPlayer"},
-    })
+    }, "RemoteFunction")
 end
 
 local function getTeamChangeRemote()
     return findRemote({
         {"ReplicatedStorage", "Remotes", "RequestTeamChange"},
-    }, "RemoteEvent")
+    }, "RemoteFunction")
 end
 
 local function getGunName()
@@ -184,38 +222,101 @@ local function getGunName()
     return nil
 end
 
-local function giveGun(gunName)
-    local handler = getItemHandler()
-    if not handler then log("ItemHandler missing") return false end
+local function findGiver(gunName)
     local items = workspace:FindFirstChild("Prison_ITEMS")
-    if not items then log("Prison_ITEMS missing") return false end
-    local giver = items:FindFirstChild("giver")
-    if not giver then log("giver missing") return false end
-    local gunGiver = giver:FindFirstChild(gunName)
-    if not gunGiver then log("giver." .. gunName .. " missing") return false end
-    local pickup = gunGiver:FindFirstChild("ITEMPICKUP")
-    if not pickup then log(gunName .. ".ITEMPICKUP missing") return false end
-    local ok, err = pcall(function() handler:InvokeServer(pickup) end)
-    if ok then
-        log("Gave " .. gunName)
-        return true
+    if items then
+        local giver = items:FindFirstChild("giver")
+        if giver then
+            local g = giver:FindFirstChild(gunName)
+            if g then
+                local pickup = g:FindFirstChild("ITEMPICKUP")
+                if pickup then
+                    return pickup, "ITEMPICKUP"
+                end
+                return g, "GIVERMODEL"
+            end
+        end
     end
-    log("Give failed: " .. tostring(err))
+    local function searchTouchGiver(container)
+        if not container then return nil end
+        for _, d in ipairs(container:GetDescendants()) do
+            if d:IsA("Model") and (d.Name == "TouchGiver" or d.Name:find("Giver")) then
+                local ok, toolName = pcall(function() return d:GetAttribute("ToolName") end)
+                if ok and toolName == gunName then
+                    return d, "TOUCHGIVER"
+                end
+            end
+        end
+    end
+    local found, kind = searchTouchGiver(workspace:FindFirstChild("TouchGiver"))
+    if found then return found, kind end
+    local model = workspace:FindFirstChild("Model")
+    if model then
+        found, kind = searchTouchGiver(model)
+        if found then return found, kind end
+    end
+    found, kind = searchTouchGiver(workspace)
+    if found then return found, kind end
+    return nil, nil
+end
+
+local function giveGun(gunName)
+    local giver, kind = findGiver(gunName)
+    if not giver then
+        log("Giver not found: " .. gunName)
+        return false
+    end
+    if kind == "ITEMPICKUP" or kind == "GIVERMODEL" then
+        local handler = getItemHandler()
+        if handler then
+            local ok, err = pcall(function() handler:InvokeServer(giver) end)
+            if ok then log("Gave " .. gunName .. " via ItemHandler") return true end
+        end
+        local interact = getInteractRemote()
+        if interact then
+            local ok, err = pcall(function() interact:InvokeServer(giver) end)
+            if ok then log("Gave " .. gunName .. " via InteractWithItem") return true end
+        end
+        local gp = getGiverPressed()
+        if gp then
+            local ok = pcall(function() gp:FireServer(gunName) end)
+            if ok then log("Gave " .. gunName .. " via GiverPressed") return true end
+        end
+        local c = char()
+        if c and c:FindFirstChild("HumanoidRootPart") then
+            local ok = pcall(function()
+                firetouchinterest(c.HumanoidRootPart, giver, 0)
+                task.wait(0.05)
+                firetouchinterest(c.HumanoidRootPart, giver, 1)
+            end)
+            if ok then log("Gave " .. gunName .. " via touch") return true end
+        end
+    elseif kind == "TOUCHGIVER" then
+        local c = char()
+        if c then
+            local hrpPart = c:FindFirstChild("HumanoidRootPart")
+            if hrpPart then
+                local ok, cf = pcall(function() return giver:GetPivot() end)
+                if ok and cf then
+                    local origCF = hrpPart.CFrame
+                    pcall(function() c:PivotTo(cf) end)
+                    task.wait(0.15)
+                    pcall(function() c:PivotTo(origCF) end)
+                    log("Touched giver for " .. gunName)
+                    return true
+                end
+            end
+        end
+    end
     return false
 end
 
 local function giveAllGuns()
-    local items = workspace:FindFirstChild("Prison_ITEMS")
-    if not items then return end
-    local giver = items:FindFirstChild("giver")
-    if not giver then return end
     local count = 0
     for _, name in ipairs(GUN_NAMES) do
-        if giver:FindFirstChild(name) then
-            if giveGun(name) then
-                count = count + 1
-                task.wait(0.15)
-            end
+        if giveGun(name) then
+            count = count + 1
+            task.wait(0.15)
         end
     end
     log("Gave " .. count .. " guns (server caps at 2 primary)")
@@ -312,8 +413,7 @@ local function espAdd(p)
     if not isAlive(p) then return end
     local c = p.Character if not c then return end
     local head = c:FindFirstChild("Head") if not head then return end
-    local role = S.teams[p] or "Neutral"
-    local col = S.espRoleColor and getRoleColor(role) or Color3.fromRGB(255, 100, 100)
+    local col = getPlayerColor(p)
     local items = {}
     if S.esp then
         local hl = Instance.new("Highlight")
@@ -329,22 +429,33 @@ local function espAdd(p)
     end
     if S.espName then
         local bb = Instance.new("BillboardGui")
-        bb.Size = UDim2.new(0, 150, 0, 20)
+        bb.Size = UDim2.new(0, 180, 0, 36)
         bb.StudsOffset = Vector3.new(0, 3, 0)
         bb.AlwaysOnTop = true
         bb.Adornee = head
         pcall(function() bb.Parent = HOST end)
         local nl = Instance.new("TextLabel")
-        nl.Size = UDim2.new(1, 0, 1, 0)
+        nl.Size = UDim2.new(1, 0, 0, 18)
         nl.BackgroundTransparency = 1
-        nl.Text = p.Name .. " | " .. role
+        nl.Text = p.Name
         nl.TextColor3 = col
         nl.Font = Enum.Font.GothamBold
         nl.TextSize = 12
         nl.TextStrokeTransparency = 0.5
         nl.Parent = bb
+        local al = Instance.new("TextLabel")
+        al.Size = UDim2.new(1, 0, 0, 16)
+        al.Position = UDim2.new(0, 0, 0, 18)
+        al.BackgroundTransparency = 1
+        al.Text = ""
+        al.TextColor3 = col
+        al.Font = Enum.Font.Gotham
+        al.TextSize = 10
+        al.TextStrokeTransparency = 0.5
+        al.Parent = bb
         table.insert(items, bb)
         items.nl = nl
+        items.al = al
         items.bb = bb
     end
     S.espCache[p] = items
@@ -358,14 +469,26 @@ local function espUpdate()
         else
             local c = p.Character
             local root = c and c:FindFirstChild("HumanoidRootPart")
-            local role = S.teams[p] or "Neutral"
-            local col = S.espRoleColor and getRoleColor(role) or Color3.fromRGB(255, 100, 100)
+            local col = getPlayerColor(p)
             if e.hl then e.hl.FillColor, e.hl.OutlineColor = col, col end
             if e.nl and root then
                 local mr = hrp()
                 local d = mr and math.floor((root.Position - mr.Position).Magnitude) or 0
+                local role = S.teams[p] or "Neutral"
                 e.nl.Text = p.Name .. " | " .. role .. " | " .. d .. "m"
                 e.nl.TextColor3 = col
+            end
+            if e.al and root and S.espShowAttrs then
+                local parts = {}
+                if isCriminal(p) then table.insert(parts, "HOSTILE") end
+                if isTrespassing(p) then table.insert(parts, "Trespass") end
+                if isArmed(p) then table.insert(parts, "Armed") end
+                local ok, ea = pcall(function() return c:GetAttribute("EnteredArmory") end)
+                if ok and ea then table.insert(parts, "Armory") end
+                e.al.Text = table.concat(parts, " | ")
+                e.al.TextColor3 = col
+            elseif e.al then
+                e.al.Text = ""
             end
         end
     end
@@ -462,7 +585,7 @@ local function saveConfig()
     if type(writefile) ~= "function" then return false end
     local keys = {
         "killAura","killAuraRange","autoArrest","arrestCooldown","autoShoot","autoShootRange",
-        "esp","espName","espRoleColor","fly","flySpeed","noclip","speed",
+        "esp","espName","espRoleColor","espShowAttrs","fly","flySpeed","noclip","speed",
         "jump","infJump","antiFling","antiAFK",
     }
     local data = {}
@@ -517,7 +640,7 @@ if CombatTab then
 
     KillBox:CreateToggle({
         Name = "Kill Aura",
-        Desc = "Melee nearby Criminals (within stud threshold)",
+        Desc = "Melee nearby Criminals (Hostile attribute)",
         Flag = "killAura",
         CurrentValue = S.killAura,
         Callback = function(v)
@@ -536,7 +659,7 @@ if CombatTab then
         Flag = "killAuraRange",
         Callback = function(v) S.killAuraRange = v end,
     })
-    KillBox:CreateLabel({ Text = "meleeEvent is honeypotted - fires Criminals only. Innocents immune (Nov 2025)." })
+    KillBox:CreateLabel({ Text = "meleeEvent is honeypotted - fires Hostile players only. Innocents immune." })
 
     ArrestBox:CreateToggle({
         Name = "Auto Arrest",
@@ -563,7 +686,7 @@ if CombatTab then
 
     ShootBox:CreateToggle({
         Name = "Auto Shoot",
-        Desc = "Fires at closest Criminal (needs gun equipped)",
+        Desc = "Fires at closest Hostile (needs gun equipped)",
         Flag = "autoShoot",
         CurrentValue = S.autoShoot,
         Callback = function(v)
@@ -602,10 +725,17 @@ if ESPTab then
     })
     MainBox:CreateToggle({
         Name = "Role Color",
-        Desc = "Blue=Guards, Orange=Inmates, Red=Criminals",
+        Desc = "Blue=Guards, Orange=Inmates, Red=Hostile",
         Flag = "espRoleColor",
         CurrentValue = S.espRoleColor,
         Callback = function(v) S.espRoleColor = v end,
+    })
+    MainBox:CreateToggle({
+        Name = "Show Attributes",
+        Desc = "HOSTILE / Trespass / Armed / Armory",
+        Flag = "espShowAttrs",
+        CurrentValue = S.espShowAttrs,
+        Callback = function(v) S.espShowAttrs = v end,
     })
 
     InfoBox:CreateLabel({
@@ -614,12 +744,12 @@ if ESPTab then
         Update = function() return "Team: " .. tostring(S.teamName) end,
     })
     InfoBox:CreateLabel({
-        Text = "Criminals",
+        Text = "Hostiles",
         UpdateRate = 1,
         Update = function()
             local count = 0
             for _ in pairs(S.criminals) do count = count + 1 end
-            return "Criminals tracked: " .. count
+            return "Hostile tracked: " .. count
         end,
     })
 end
@@ -627,17 +757,27 @@ end
 if GunsTab then
     local GiveBox = GunsTab:CreateGroupbox({ Name = "Give Guns" })
     local ListBox = GunsTab:CreateGroupbox({ Name = "Quick Give" })
+    local InfoBox = GunsTab:CreateGroupbox({ Name = "Gamepass Guns" })
 
     GiveBox:CreateButton({
         Name = "Give All Guns",
         Desc = "Server caps at 2 primary weapons",
         Callback = function() task.spawn(giveAllGuns) end,
     })
-    GiveBox:CreateLabel({ Text = "Uses ItemHandler:InvokeServer(ITEMPICKUP)" })
+    GiveBox:CreateLabel({ Text = "Paths: ItemHandler / InteractWithItem / GiverPressed / TouchGiver" })
 
-    for _, gun in ipairs(GUN_NAMES) do
+    for _, gun in ipairs({ "AK-47", "M4A1", "FAL", "MP5", "Remington 870", "M700" }) do
         ListBox:CreateButton({
             Name = "Give " .. gun,
+            Callback = function() task.spawn(function() giveGun(gun) end) end,
+        })
+    end
+
+    InfoBox:CreateLabel({ Text = "FAL, M4A1, M700, Revolver - gamepass required" })
+    InfoBox:CreateLabel({ Text = "Riot Shield, C4 - gamepass required" })
+    for _, gun in ipairs({ "Revolver", "Riot Shield", "C4 Explosive" }) do
+        InfoBox:CreateButton({
+            Name = "Try " .. gun,
             Callback = function() task.spawn(function() giveGun(gun) end) end,
         })
     end
@@ -649,28 +789,28 @@ if TeamTab then
 
     Box:CreateButton({
         Name = "Switch to Guards",
-        Desc = "Via RequestTeamChange",
+        Desc = "Via RequestTeamChange (RemoteFunction)",
         Callback = function()
             local rem = getTeamChangeRemote()
             if not rem then
                 Window:Notify({ Title = "Team", Text = "RequestTeamChange not found", Type = "Warning" })
                 return
             end
-            pcall(function() rem:FireServer("Guards") end)
-            log("Switch to Guards requested")
+            local ok = pcall(function() rem:InvokeServer("Guards") end)
+            if ok then log("Switch to Guards requested") end
         end,
     })
     Box:CreateButton({
         Name = "Switch to Inmates",
-        Desc = "Via RequestTeamChange",
+        Desc = "Via RequestTeamChange (RemoteFunction)",
         Callback = function()
             local rem = getTeamChangeRemote()
             if not rem then
                 Window:Notify({ Title = "Team", Text = "RequestTeamChange not found", Type = "Warning" })
                 return
             end
-            pcall(function() rem:FireServer("Inmates") end)
-            log("Switch to Inmates requested")
+            local ok = pcall(function() rem:InvokeServer("Inmates") end)
+            if ok then log("Switch to Inmates requested") end
         end,
     })
     Box:CreateLabel({ Text = "TeamEvent is HONEYPOTTED (Feb 2026) - do not use." })
@@ -679,14 +819,16 @@ if TeamTab then
         Name = "Check Available Remotes",
         Callback = function()
             local found = {}
-            if getItemHandler() then table.insert(found, "ItemHandler") end
-            if getMeleeRemote() then table.insert(found, "meleeEvent") end
-            if getShootRemote() then table.insert(found, "ShootEvent") end
-            if getArrestRemote() then table.insert(found, "ArrestPlayer") end
-            if getTeamChangeRemote() then table.insert(found, "RequestTeamChange") end
+            if getItemHandler() then table.insert(found, "ItemHandler(WS)") end
+            if getInteractRemote() then table.insert(found, "InteractWithItem(RF)") end
+            if getGiverPressed() then table.insert(found, "GiverPressed(RE)") end
+            if getMeleeRemote() then table.insert(found, "meleeEvent(RE)") end
+            if getShootRemote() then table.insert(found, "ShootEvent(RE)") end
+            if getArrestRemote() then table.insert(found, "ArrestPlayer(RF)") end
+            if getTeamChangeRemote() then table.insert(found, "RequestTeamChange(RF)") end
             local txt = #found > 0 and table.concat(found, ", ") or "none"
-            Window:Notify({ Title = "Remotes", Text = txt, Type = "Info", Duration = 8 })
-            print("[APEX PL] Remotes found: " .. txt)
+            Window:Notify({ Title = "Remotes", Text = txt, Type = "Info", Duration = 10 })
+            print("[APEX PL] Remotes: " .. txt)
         end,
     })
 end
@@ -846,11 +988,11 @@ _G.ApexPL_Cleanup = function()
     _G.ApexPL_Cleanup = nil
 end
 
-log("APEX Prison Life skeleton loaded")
+log("APEX Prison Life loaded (v1.1 - attributes + multi-path giver)")
 pcall(function()
     Airflow:Notify({
         Title = "APEX PRISON LIFE",
-        Content = "Skeleton loaded - " .. LP.Name,
+        Content = "Loaded - " .. LP.Name,
         Type = "success",
         Duration = 4,
     })
